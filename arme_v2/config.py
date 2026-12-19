@@ -134,6 +134,7 @@ class Settings:
     def backups_dir(self) -> Path:
         return self.data_dir / "backups"
 
+    @property
     def llm_configured(self) -> bool:
         return bool(self.llm_api_key)
 
