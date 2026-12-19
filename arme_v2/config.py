@@ -15,6 +15,27 @@ from .logging_utils import get_logger
 
 log = get_logger("arme_v2.config")
 
+SUPPORTED_LLM_PROVIDERS = ("gemini", "openai", "xai", "openrouter", "anthropic")
+DEFAULT_LLM_MODELS = {
+    "gemini": "gemini-3.5-flash-lite",
+    "openai": "gpt-4o-mini",
+    "xai": "grok-3-mini",
+    "openrouter": "google/gemini-2.5-flash",
+    "anthropic": "claude-3-5-haiku-latest",
+}
+
+
+def normalize_llm_provider(provider: str) -> str:
+    key = (provider or "gemini").strip().lower()
+    return key if key in SUPPORTED_LLM_PROVIDERS else "gemini"
+
+
+def resolve_llm_model(provider: str, model: str) -> str:
+    cleaned = (model or "").strip()
+    if cleaned:
+        return cleaned
+    return DEFAULT_LLM_MODELS[normalize_llm_provider(provider)]
+
 
 def _load_aws_secrets(region: str, ssm_prefix: str, secret_name: str) -> dict[str, str]:
     """Optionally load secrets from AWS SSM Parameter Store or Secrets Manager.
@@ -99,6 +120,12 @@ class Settings:
     outreach_physical_address: str = ""
     backup_keep: int = 7
 
+    llm_provider: str = "gemini"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_timeout_seconds: float = 45.0
+
     @property
     def storefronts_dir(self) -> Path:
         return self.data_dir / "storefronts"
@@ -106,6 +133,17 @@ class Settings:
     @property
     def backups_dir(self) -> Path:
         return self.data_dir / "backups"
+
+    def llm_configured(self) -> bool:
+        return bool(self.llm_api_key)
+
+    @property
+    def resolved_llm_provider(self) -> str:
+        return normalize_llm_provider(self.llm_provider)
+
+    @property
+    def resolved_llm_model(self) -> str:
+        return resolve_llm_model(self.llm_provider, self.llm_model)
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -136,7 +174,22 @@ class Settings:
             "smtp_configured": bool(self.smtp_host and self.smtp_user and self.smtp_pass),
             "outreach_physical_address_configured": bool(self.outreach_physical_address),
             "backup_keep": self.backup_keep,
+            "llm_configured": self.llm_configured,
+            "llm_provider": self.resolved_llm_provider,
+            "llm_model": self.resolved_llm_model,
         }
+
+    def to_public_dict(self) -> dict[str, Any]:
+        """Alias for public_summary(); never includes secret values."""
+        return self.public_summary()
+
+
+def _parse_timeout(raw: str) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 45.0
+    return value if value > 0 else 45.0
 
 
 def load_settings(env_file: str | None = None) -> Settings:
@@ -192,6 +245,11 @@ def load_settings(env_file: str | None = None) -> Settings:
         smtp_from=get("SMTP_FROM", get("SMTP_USER", "")),
         outreach_physical_address=get("ARME_OUTREACH_PHYSICAL_ADDRESS", ""),
         backup_keep=max(1, int(get("ARME_BACKUP_KEEP", "7"))),
+        llm_provider=normalize_llm_provider(get("ARME_LLM_PROVIDER", "gemini")),
+        llm_api_key=get("ARME_LLM_API_KEY", ""),
+        llm_model=get("ARME_LLM_MODEL", ""),
+        llm_base_url=get("ARME_LLM_BASE_URL", ""),
+        llm_timeout_seconds=_parse_timeout(get("ARME_LLM_TIMEOUT_SECONDS", "45")),
     )
     settings.ensure_dirs()
     return settings

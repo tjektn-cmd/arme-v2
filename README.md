@@ -10,7 +10,7 @@ A lean, single-process, human-governed rebuild of ARME engineered for **AWS** an
   - `local_sweep`: Real Google Places lead discovery with explicit `mock` mode when no API key is set (zero deceptive stubs). Re-running a sweep deduplicates on normalized business name + address.
   - `outreach`: Honest, compliance-first outreach with hard 10-message batch cap (simulated by default; live SMTP gated), suppression list, unsubscribe footer, and skip of already-contacted recipients.
   - `affiliate`: Tracked affiliate links (`/go/{slug}`) with click logging + analytics, and published comparison guides (`/guides/{slug}`). Starter SMB & trades programs are drafts with `unconfigured` links until you paste your own affiliate URL.
-  - `crew`: Lightweight virtual-company crew: shared `cortex_memory`, a deterministic Strategist that drafts FTC-disclosed buying guides, a Red Team auditor, and Governance-gated publishing (`publish_affiliate_guide`).
+  - `crew`: Lightweight virtual-company crew: shared `cortex_memory`, a Strategist that drafts FTC-disclosed buying guides (LLM when `ARME_LLM_API_KEY` is set, otherwise deterministic templates), a Red Team auditor, and Governance-gated publishing (`publish_affiliate_guide`). LLM calls honor the daily spend cap and never log the API key.
   - `pulse`: Telemetry, pipeline run history, and disk/spend guardrail watchdog.
 - **Human-in-the-Loop Governance Gate**: Every money-moving action, live outreach batch, or public publish blocks in SQLite until approved via the Live Console or API.
 - **Zero Hardcoded Secrets**: Env vars + optional AWS SSM Parameter Store / Secrets Manager loader.
@@ -23,6 +23,9 @@ pip install -r requirements.txt
 cp .env.example .env
 uvicorn arme_v2.main:app --reload
 ```
+
+## LLM Strategist (optional)
+Set `ARME_LLM_API_KEY` and optionally `ARME_LLM_PROVIDER` (`gemini` default, also `openai`, `xai`, `openrouter`, `anthropic`). Leave the key blank to keep template mode. The public config view exposes only `llm_configured`, `llm_provider`, and `llm_model`.
 
 ## AWS CloudShell Deployment
 See `deploy/aws-cloudshell/README.md`.
