@@ -6,7 +6,7 @@ persistent SQLite memory (cortex_memory):
 - Cortex:     shared append-only memory every role reads/writes.
 - Strategist: picks affiliate programs for a target trade and drafts an honest,
               HTML-escaped comparison & buying guide (deterministic templates
-              offline; optional LLM hook for future use).
+              when no LLM key is set; optional LLM hook when configured).
 - Red Team:   audits a draft guide (FTC disclosure, banned hype/income claims,
               valid internal /go/{slug} links, HTML safety) before Governance.
 - Governance: a Red-Team-passed guide is queued as 'publish_affiliate_guide';
@@ -280,14 +280,18 @@ class CrewService:
         affiliate: AffiliateService,
         gate: GovernanceGate,
         llm_hook: Callable[[str, dict[str, Any]], str | None] | None = None,
+        llm_provider: str = "",
+        llm_model: str = "",
     ) -> None:
         self.db = db
         self.affiliate = affiliate
         self.gate = gate
         self.cortex = CortexMemory(db)
-        # Optional future LLM hook: (trade, context) -> html | None. Deterministic templates
+        # Optional LLM hook: (trade, context) -> html | None. Deterministic templates
         # are always used when no hook is configured or the hook returns nothing.
         self.llm_hook = llm_hook
+        self.llm_provider = llm_provider
+        self.llm_model = llm_model
         self.gate.register_executor(PUBLISH_ACTION, self._execute_publish_guide)
 
     # ---------------------------------------------------------------- strategist
@@ -398,14 +402,19 @@ class CrewService:
 </html>
 """
         generator = "template"
+        generation = "template"
         guide_html = template_html
         if self.llm_hook is not None:
             try:
                 candidate = self.llm_hook(trade_key, {"title": title, "programs": selected, "profile": profile})
                 if candidate:
                     guide_html = candidate
-                    generator = "llm_hook"
+                    generator = "llm"
+                    generation = "llm"
+                else:
+                    generation = "llm_fallback_template"
             except Exception as exc:  # fall back to deterministic template
+                generation = "llm_fallback_template"
                 log.warning("LLM hook failed; using template", extra={"extra_fields": {"error": str(exc)}})
 
         with self.db.session() as conn:
@@ -426,6 +435,7 @@ class CrewService:
         rationale = {
             "trade": trade_key,
             "generator": generator,
+            "generation": generation,
             "selected": [
                 {"program": c["program"]["name"], "slug": c["slug"], "category": c["program"]["category"],
                  "configured": c["is_configured"]}
@@ -582,10 +592,16 @@ class CrewService:
     def status(self) -> dict[str, Any]:
         with self.db.session() as conn:
             mem = int(conn.execute("SELECT COUNT(*) FROM cortex_memory").fetchone()[0])
-        return {
+        configured = self.llm_hook is not None
+        status: dict[str, Any] = {
             "module": "crew",
             "healthy": True,
             "roles": ["cortex", "strategist", "red_team", "governance"],
-            "llm_hook_configured": self.llm_hook is not None,
+            "llm_hook_configured": configured,
+            "strategist_mode": "llm" if configured else "template",
             "cortex_entries": mem,
         }
+        if configured:
+            status["llm_provider"] = self.llm_provider
+            status["llm_model"] = self.llm_model
+        return status

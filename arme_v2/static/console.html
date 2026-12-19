@@ -38,6 +38,7 @@
     .pill.ok { background: rgba(16,185,129,0.18); color: #6ee7b7; }
     .pill.pending { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .pill.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .pill.plain { text-transform: none; letter-spacing: 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
     th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
@@ -85,7 +86,7 @@
 
 
     <section class="card">
-      <h2>Affiliate &amp; Crew <span class="pill pending">SMB &amp; trades software</span></h2>
+      <h2>Affiliate &amp; Crew <span class="pill pending">SMB &amp; trades software</span> <span class="pill pending plain" id="llmBadge">LLM: template mode (no key set)</span></h2>
       <p class="muted" style="margin-bottom:0.85rem;">Starter programs are drafts. Paste your own affiliate URL for a slug to configure it; links stay <em>unconfigured</em> (and /go/ refuses them) until you do. Guides only go live after Red Team passes and you approve them in the queue above.</p>
       <div class="controls" style="margin-bottom:0.9rem; align-items:center;">
         <select id="crewTrade" style="background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 0.45rem; padding: 0.45rem 0.7rem;">
@@ -158,6 +159,15 @@
         document.getElementById("mOrders").textContent = ov.metrics.orders_total + " / $" + ov.metrics.gross_order_volume_usd.toFixed(2);
         document.getElementById("mLeads").textContent = ov.metrics.leads_total;
         document.getElementById("mApprovals").textContent = ov.metrics.pending_approvals;
+        var cfg = ov.config || {};
+        var llmBadge = document.getElementById("llmBadge");
+        if (cfg.llm_configured) {
+          llmBadge.textContent = "LLM: " + (cfg.llm_provider || "unknown") + " (" + (cfg.llm_model || "default") + ")";
+          llmBadge.className = "pill ok plain";
+        } else {
+          llmBadge.textContent = "LLM: template mode (no key set)";
+          llmBadge.className = "pill pending plain";
+        }
         var g = ov.guardrails;
         document.getElementById("guardrailInfo").textContent =
           "Disk: " + g.disk_percent + "% used (" + g.disk_free_gb + " GB free, cap " + g.disk_max_percent + "%) | Daily Spend: $" +

@@ -21,6 +21,7 @@ from .modules.niche_builder import NicheBuilderService
 from .modules.outreach import OutreachService
 from .modules.affiliate import AffiliateLinkError, AffiliateService
 from .modules.crew import CrewService
+from .modules.llm import LLMClient
 from .modules.pulse import PulseService
 from .modules.supply_drop import SupplyDropService
 
@@ -137,7 +138,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     outreach = OutreachService(db, cfg, gate)
     pulse = PulseService(db, cfg, gate)
     affiliate = AffiliateService(db)
-    crew = CrewService(db, affiliate, gate)
+    llm_client = LLMClient(cfg, gate)
+    llm_hook = llm_client.make_strategist_hook() if cfg.llm_api_key else None
+    crew = CrewService(
+        db,
+        affiliate,
+        gate,
+        llm_hook=llm_hook,
+        llm_provider=cfg.resolved_llm_provider if cfg.llm_api_key else "",
+        llm_model=cfg.resolved_llm_model if cfg.llm_api_key else "",
+    )
     affiliate.seed_starter_programs()
 
     @asynccontextmanager
@@ -169,6 +179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.pulse = pulse
     app.state.affiliate = affiliate
     app.state.crew = crew
+    app.state.llm_client = llm_client
 
     # --- Public Routes (Health + Live Console HTML Shell + Storefront Previews) ---
 
