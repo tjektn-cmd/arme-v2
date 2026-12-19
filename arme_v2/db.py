@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS orders (
     external_id TEXT NOT NULL DEFAULT '',
     storefront_slug TEXT NOT NULL DEFAULT '',
     paid_at TEXT,
+    lead_id INTEGER,
+    order_kind TEXT NOT NULL DEFAULT 'product',
     created_at TEXT NOT NULL
 );
 
@@ -233,6 +235,8 @@ CREATE TABLE IF NOT EXISTS revenue_entries (
     affiliate_slug TEXT NOT NULL DEFAULT '',
     guide_slug TEXT NOT NULL DEFAULT '',
     utm_source TEXT NOT NULL DEFAULT '',
+    lead_id INTEGER,
+    order_id TEXT NOT NULL DEFAULT '',
     occurred_at TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -258,6 +262,43 @@ CREATE TABLE IF NOT EXISTS telegram_alerts (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS social_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guide_slug TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'generic',
+    body TEXT NOT NULL,
+    utm_url TEXT NOT NULL DEFAULT '',
+    red_team_passed INTEGER NOT NULL DEFAULT 0,
+    red_team_notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    approval_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    job_type TEXT NOT NULL,
+    interval_seconds INTEGER NOT NULL DEFAULT 3600,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    last_run_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    job_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id)
+);
+
 """
 
 # Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
@@ -273,6 +314,12 @@ _MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("external_id", "TEXT NOT NULL DEFAULT ''"),
         ("storefront_slug", "TEXT NOT NULL DEFAULT ''"),
         ("paid_at", "TEXT"),
+        ("lead_id", "INTEGER"),
+        ("order_kind", "TEXT NOT NULL DEFAULT 'product'"),
+    ],
+    "revenue_entries": [
+        ("lead_id", "INTEGER"),
+        ("order_id", "TEXT NOT NULL DEFAULT ''"),
     ],
     "leads": [
         ("email", "TEXT NOT NULL DEFAULT ''"),
@@ -364,12 +411,20 @@ class Database:
         if _table_exists(conn, "orders"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_external_id ON orders(external_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_lead_id ON orders(lead_id)")
 
         if _table_exists(conn, "catalog_items"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_catalog_items_catalog_id ON catalog_items(catalog_id)")
         if _table_exists(conn, "revenue_entries"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_revenue_affiliate_slug ON revenue_entries(affiliate_slug)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_revenue_guide_slug ON revenue_entries(guide_slug)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_revenue_lead_id ON revenue_entries(lead_id)")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_revenue_order_id ON revenue_entries(order_id) "
+                "WHERE order_id != ''"
+            )
+        if _table_exists(conn, "scheduled_job_runs"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_scheduled_job_runs_job_id ON scheduled_job_runs(job_id)")
 
     @staticmethod
     def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:

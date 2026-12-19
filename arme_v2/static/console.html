@@ -44,6 +44,9 @@
     th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
     .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .table-wrap table { min-width: 640px; }
+    .table-hint { display: none; }
+    td input[type="text"], td select { min-width: 7.5rem; }
     .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; }
     .controls > * { flex: 1 1 140px; }
     .banner { padding: 0.7rem 1rem; border-radius: 0.5rem; font-size: 0.86rem; background: var(--card); border: 1px solid var(--border); }
@@ -56,6 +59,7 @@
       .approval-card .row { flex-direction: column; }
       .approval-card .row button { width: 100%; flex: 1 1 auto; }
       .auth-bar input { width: 100%; }
+      .table-hint { display: block; margin: 0.35rem 0 0.5rem; }
     }
     .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
     @media (min-width: 760px) {
@@ -188,7 +192,13 @@
           <option value="barbershop">Barbershop</option>
           <option value="auto-repair">Auto repair</option>
           <option value="general-contractor">General contractor</option>
+          <option value="landscaping">Landscaping</option>
+          <option value="cleaning">Cleaning</option>
+          <option value="salon">Salon</option>
+          <option value="mobile-mechanic">Mobile mechanic</option>
+          <option value="estate-sales">Estate sales</option>
         </select>
+        <button class="secondary" onclick="runCopywriter()">Copywriter draft</button>
         <button onclick="runCrew()">Run Strategist &rarr; Red Team &rarr; Governance</button>
         <button class="secondary" onclick="seedAffiliate()">Re-seed Starter Catalog</button>
         <span class="muted" id="affStats"></span>
@@ -221,8 +231,8 @@
       <h2>Recent Orders</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Order</th><th>Product</th><th>Amount</th><th>Mode</th></tr></thead>
-          <tbody id="ordersBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
+          <thead><tr><th>Order</th><th>Product</th><th>Amount</th><th>Mode</th><th>Lead</th><th>Kind</th><th>Status</th></tr></thead>
+          <tbody id="ordersBody"><tr><td colspan="7" class="muted">-</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -233,10 +243,92 @@
       <div class="controls" style="margin-bottom:0.9rem;">
         <button onclick="queueSelectedLeads()">Queue Outreach from Selected</button>
       </div>
+      <p class="muted table-hint">Swipe the table sideways to edit email, notes, and save.</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th></th><th>Business</th><th>Email</th><th>Status</th><th>Notes</th><th>Score</th><th>Save</th></tr></thead>
-          <tbody id="leadsBody"><tr><td colspan="7" class="muted">-</td></tr></tbody>
+          <thead><tr><th></th><th>Business</th><th>Email</th><th>Status</th><th>Deposit</th><th>Notes</th><th>Score</th><th>Save</th></tr></thead>
+          <tbody id="leadsBody"><tr><td colspan="8" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Lead Deposit / Service Payment</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Create a deposit or service payment request tied to a lead. Dry-run is the default; live checkout waits for Governance approval. A verified webhook marks the order paid, records lead-tied revenue, and sets the lead to won.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="depLeadId" type="number" min="1" placeholder="Lead ID">
+        <input id="depAmount" type="number" step="0.01" min="0.01" placeholder="Amount USD">
+        <select id="depKind"><option value="deposit">deposit</option><option value="service">service</option></select>
+        <input id="depDesc" type="text" placeholder="Website setup or GBP deposit">
+        <button onclick="createDeposit(true)">Create dry-run deposit</button>
+        <button class="secondary" onclick="createDeposit(false)">Request live checkout</button>
+      </div>
+      <div id="depositResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Order</th><th>Lead</th><th>Kind</th><th>Amount</th><th>Mode</th><th>Status</th></tr></thead>
+          <tbody id="depositsBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Guide Distribution</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Build UTM links and social drafts for published guides only. Drafts are Red Team audited and queued for Governance review. Nothing is auto-posted. Public index: <a href="/guides" target="_blank" rel="noopener" style="color:var(--accent);">/guides</a> · <a href="/sitemap.xml" target="_blank" rel="noopener" style="color:var(--accent);">/sitemap.xml</a></p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="distSlug" type="text" placeholder="Published guide slug">
+        <input id="distSource" type="text" placeholder="utm_source" value="twitter">
+        <input id="distCampaign" type="text" placeholder="utm_campaign">
+        <button class="secondary" onclick="buildGuideUtm()">Build UTM link</button>
+        <button onclick="createSocialDraft()">Queue social draft</button>
+      </div>
+      <div id="distResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Guide</th><th>Platform</th><th>Status</th><th>UTM URL</th></tr></thead>
+          <tbody id="socialDraftsBody"><tr><td colspan="5" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Local Trend Radar</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Synthesizes Local Sweep lead gaps, /go click velocity, and verified revenue into Cortex insights. Scan is read-only besides writing memory.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <button onclick="scanTrendRadar()">Scan Trend Radar</button>
+      </div>
+      <div id="radarResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Priority</th><th>Kind</th><th>Insight</th></tr></thead>
+          <tbody id="radarBody"><tr><td colspan="3" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Draft-only Scheduler</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Jobs may only read, draft, and queue Governance approvals. Live outreach, publish, checkout, and payouts are refused. Use Run due jobs to tick without waiting for the background runner.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="jobName" type="text" placeholder="Job name">
+        <select id="jobType">
+          <option value="trend_radar_scan">trend_radar_scan</option>
+          <option value="morning_brief_refresh">morning_brief_refresh</option>
+          <option value="draft_pipeline_queue">draft_pipeline_queue</option>
+        </select>
+        <input id="jobInterval" type="number" min="30" value="3600" placeholder="Interval seconds">
+        <button onclick="createScheduledJob()">Add job</button>
+        <button class="secondary" onclick="tickScheduler()">Run due jobs</button>
+      </div>
+      <div id="schedulerResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Enabled</th><th>Last run</th><th></th></tr></thead>
+          <tbody id="jobsBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Run history</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Job</th><th>Type</th><th>Status</th><th>Finished</th></tr></thead>
+          <tbody id="jobRunsBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -278,7 +370,7 @@
         return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
       });
     }
-    async function refreshAll() {
+    async function refreshAll(statusMsg) {
       if (!getToken()) { setBanner("Enter your ARME_API_TOKEN to connect."); return; }
       try {
         var ov = await api("/api/overview");
@@ -357,8 +449,15 @@
         var ord = await api("/api/supply-drop/orders");
         var ob = document.getElementById("ordersBody");
         ob.innerHTML = ord.orders.length ? ord.orders.slice(0, 8).map(function(o) {
-          return "<tr><td>" + o.order_id + "</td><td>" + o.product_name + "</td><td>$" + o.amount_usd.toFixed(2) + "</td><td>" + o.mode + "</td></tr>";
-        }).join("") : '<tr><td colspan="4" class="muted">No orders yet.</td></tr>';
+          return "<tr><td>" + o.order_id + "</td><td>" + o.product_name + "</td><td>$" + o.amount_usd.toFixed(2) + "</td><td>" + o.mode +
+            "</td><td>" + esc(o.lead_id || "") + "</td><td>" + esc(o.order_kind || "product") + "</td><td>" + esc(o.status) + "</td></tr>";
+        }).join("") : '<tr><td colspan="7" class="muted">No orders yet.</td></tr>';
+
+        var deps = await api("/api/supply-drop/deposits");
+        document.getElementById("depositsBody").innerHTML = (deps.deposits || []).length ? deps.deposits.slice(0, 12).map(function(d) {
+          return "<tr><td>" + esc(d.order_id) + "</td><td>" + esc(d.lead_id) + "</td><td>" + esc(d.order_kind) + "</td><td>$" +
+            Number(d.amount_usd).toFixed(2) + "</td><td>" + esc(d.mode) + "</td><td>" + esc(d.status) + "</td></tr>";
+        }).join("") : '<tr><td colspan="6" class="muted">No lead deposits yet.</td></tr>';
 
         var lds = await api("/api/local-sweep/leads");
         var lb = document.getElementById("leadsBody");
@@ -369,9 +468,10 @@
             ["new","contacted","replied","won","lost"].map(function(s) {
               return "<option value=\"" + s + "\"" + (l.status === s ? " selected" : "") + ">" + s + "</option>";
             }).join("") +
-            "</select></td><td><input type=\"text\" id=\"lead-notes-" + esc(l.id) + "\" value=\"" + esc(l.notes || "") + "\"></td><td>" +
+            "</select></td><td>" + esc(l.deposit_status || "none") +
+            "</td><td><input type=\"text\" id=\"lead-notes-" + esc(l.id) + "\" value=\"" + esc(l.notes || "") + "\"></td><td>" +
             esc(l.score) + "</td><td><button class=\"secondary\" data-id=\"" + esc(l.id) + "\" onclick=\"saveLead(this.getAttribute('data-id'))\">Save</button></td></tr>";
-        }).join("") : '<tr><td colspan="7" class="muted">No leads yet.</td></tr>';
+        }).join("") : '<tr><td colspan="8" class="muted">No leads yet.</td></tr>';
 
         var sup = await api("/api/outreach/suppressions");
         var sb = document.getElementById("suppressBody");
@@ -381,7 +481,8 @@
         }).join("") : '<tr><td colspan="4" class="muted">No suppressed addresses.</td></tr>';
 
         await refreshAffiliate();
-        setBanner("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready.");
+        await refreshPhase3();
+        setBanner(statusMsg || ("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready."));
       } catch (e) {
         setBanner("Error: " + e.message);
       }
@@ -521,7 +622,8 @@
           acts += '<button data-slug="' + esc(g.slug) + '" onclick="submitGuide(this.getAttribute(\'data-slug\'))">Submit to Governance</button> ';
         }
         if (g.status === "published") {
-          acts += '<a href="/guides/' + esc(g.slug) + '" target="_blank" rel="noopener" style="color:var(--accent);">view</a>';
+          acts += '<a href="/guides/' + esc(g.slug) + '" target="_blank" rel="noopener" style="color:var(--accent);">view</a> ';
+          acts += '<button class="secondary" data-slug="' + esc(g.slug) + '" onclick="fillGuideSlug(this.getAttribute(\'data-slug\'))">UTM / social</button>';
         }
         return "<tr><td>" + esc(g.slug) + "</td><td>" + esc(g.trade_niche) + "</td><td>" + esc(g.status) + "</td><td>" + rt + "</td><td>$" + Number(guideEarn[g.slug] || 0).toFixed(2) + "</td><td>" + acts + "</td></tr>";
       }).join("") : '<tr><td colspan="6" class="muted">No guides yet. Run the crew loop to draft one.</td></tr>';
@@ -631,6 +733,130 @@
         a.href = url; a.download = filename; a.click();
         URL.revokeObjectURL(url);
       } catch (e) { setBanner("CSV export failed: " + e.message); }
+    }
+    async function refreshPhase3() {
+      var drafts = await api("/api/affiliate/social-drafts");
+      document.getElementById("socialDraftsBody").innerHTML = (drafts.drafts || []).length ? drafts.drafts.slice(0, 12).map(function(d) {
+        return "<tr><td>" + esc(d.id) + "</td><td>" + esc(d.guide_slug) + "</td><td>" + esc(d.platform) + "</td><td>" + esc(d.status) +
+          "</td><td class=\"muted\">" + esc(d.utm_url) + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class="muted">No social drafts yet.</td></tr>';
+
+      var radar = await api("/api/trend-radar");
+      document.getElementById("radarBody").innerHTML = (radar.insights || []).length ? radar.insights.slice(0, 12).map(function(i) {
+        return "<tr><td>" + esc(i.priority || "") + "</td><td>" + esc(i.kind || "") + "</td><td>" + esc(i.title || "") +
+          "<div class=\"muted\">" + esc(i.detail || "") + "</div></td></tr>";
+      }).join("") : '<tr><td colspan="3" class="muted">No Trend Radar insights yet. Run a scan.</td></tr>';
+
+      var jobs = await api("/api/scheduler/jobs");
+      document.getElementById("jobsBody").innerHTML = (jobs.jobs || []).length ? jobs.jobs.map(function(j) {
+        return "<tr><td>" + esc(j.id) + "</td><td>" + esc(j.name) + "</td><td>" + esc(j.job_type) + "</td><td>" +
+          (j.enabled ? "yes" : "no") + "</td><td>" + esc(j.last_run_at || "") + "</td><td>" +
+          '<button class="secondary" data-id="' + esc(j.id) + '" data-enabled="' + (j.enabled ? "0" : "1") +
+          '" onclick="toggleJob(this.getAttribute(\'data-id\'), this.getAttribute(\'data-enabled\') === \'1\')">' +
+          (j.enabled ? "Pause" : "Enable") + "</button></td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">No scheduled jobs yet.</td></tr>';
+
+      var runs = await api("/api/scheduler/runs");
+      document.getElementById("jobRunsBody").innerHTML = (runs.runs || []).length ? runs.runs.slice(0, 12).map(function(r) {
+        return "<tr><td>" + esc(r.job_id) + "</td><td>" + esc(r.job_type) + "</td><td>" + esc(r.status) + "</td><td>" + esc(r.finished_at || "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="4" class="muted">No scheduler runs yet.</td></tr>';
+    }
+    function fillGuideSlug(slug) {
+      document.getElementById("distSlug").value = slug;
+    }
+    async function createDeposit(dryRun) {
+      try {
+        var r = await api("/api/supply-drop/deposits", { method: "POST", body: JSON.stringify({
+          lead_id: parseInt(document.getElementById("depLeadId").value, 10),
+          amount_usd: parseFloat(document.getElementById("depAmount").value),
+          kind: document.getElementById("depKind").value,
+          description: document.getElementById("depDesc").value.trim(),
+          dry_run: !!dryRun
+        })});
+        var msg = r.status === "approval_required" ? ("Live deposit checkout queued: " + r.approval.id) : ("Deposit order " + r.order_id + " created.");
+        await refreshAll(msg);
+        var box = document.getElementById("depositResult");
+        box.style.display = "block";
+        box.textContent = msg;
+      } catch (e) { setBanner("Deposit failed: " + e.message); }
+    }
+    async function buildGuideUtm() {
+      var slug = document.getElementById("distSlug").value.trim();
+      try {
+        var r = await api("/api/affiliate/guides/" + encodeURIComponent(slug) + "/utm", { method: "POST", body: JSON.stringify({
+          utm_source: document.getElementById("distSource").value.trim(),
+          utm_campaign: document.getElementById("distCampaign").value.trim()
+        })});
+        var el = document.getElementById("distResult");
+        el.style.display = "block";
+        el.textContent = r.url;
+      } catch (e) { setBanner("UTM builder failed: " + e.message); }
+    }
+    async function createSocialDraft() {
+      var slug = document.getElementById("distSlug").value.trim();
+      try {
+        var r = await api("/api/affiliate/guides/" + encodeURIComponent(slug) + "/social-draft", { method: "POST", body: JSON.stringify({
+          platform: document.getElementById("distSource").value.trim() || "generic",
+          utm_source: document.getElementById("distSource").value.trim(),
+          utm_campaign: document.getElementById("distCampaign").value.trim()
+        })});
+        await refreshAll("Social draft queued for review (" + ((r.approval && r.approval.id) || "no approval") + "). Nothing was posted.");
+        var el = document.getElementById("distResult");
+        el.style.display = "block";
+        el.textContent = "Social draft queued for Governance review. Nothing was posted.";
+      } catch (e) { setBanner("Social draft failed: " + e.message); }
+    }
+    async function runCopywriter() {
+      try {
+        var r = await api("/api/crew/copywriter", { method: "POST", body: JSON.stringify({
+          kind: "storefront_headline",
+          trade: document.getElementById("crewTrade").value,
+          business_name: "Sample Local Shop",
+          location: "Las Vegas, NV"
+        })});
+        showCrewResult("Copywriter (" + r.generation + "): " + r.copy + " — Red Team " + (r.red_team.passed ? "PASSED" : "FAILED"));
+      } catch (e) { setBanner("Copywriter failed: " + e.message); }
+    }
+    async function scanTrendRadar() {
+      try {
+        var r = await api("/api/trend-radar/scan", { method: "POST", body: JSON.stringify({}) });
+        var msg = "Trend Radar wrote " + r.count + " insight(s) to Cortex.";
+        await refreshAll(msg);
+        var box = document.getElementById("radarResult");
+        box.style.display = "block";
+        box.textContent = msg;
+      } catch (e) { setBanner("Trend Radar failed: " + e.message); }
+    }
+    async function createScheduledJob() {
+      try {
+        var r = await api("/api/scheduler/jobs", { method: "POST", body: JSON.stringify({
+          name: document.getElementById("jobName").value.trim() || "console-job",
+          job_type: document.getElementById("jobType").value,
+          interval_seconds: parseInt(document.getElementById("jobInterval").value, 10) || 3600,
+          enabled: true
+        })});
+        var msg = "Scheduled job " + r.job.id + " saved.";
+        await refreshAll(msg);
+        var box = document.getElementById("schedulerResult");
+        box.style.display = "block";
+        box.textContent = msg;
+      } catch (e) { setBanner("Scheduler save failed: " + e.message); }
+    }
+    async function toggleJob(id, enabled) {
+      try {
+        await api("/api/scheduler/jobs/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ enabled: enabled }) });
+        await refreshAll(enabled ? "Scheduled job enabled." : "Scheduled job paused.");
+      } catch (e) { setBanner("Scheduler update failed: " + e.message); }
+    }
+    async function tickScheduler() {
+      try {
+        var r = await api("/api/scheduler/tick", { method: "POST", body: JSON.stringify({}) });
+        var msg = "Scheduler ran " + r.ran + " due job(s). Draft-only guardrails stayed in force.";
+        await refreshAll(msg);
+        var box = document.getElementById("schedulerResult");
+        box.style.display = "block";
+        box.textContent = msg;
+      } catch (e) { setBanner("Scheduler tick failed: " + e.message); }
     }
     if (getToken()) { refreshAll(); }
   </script>

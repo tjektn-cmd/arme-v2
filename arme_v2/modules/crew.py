@@ -104,6 +104,51 @@ TRADE_PROFILES: dict[str, dict[str, Any]] = {
             "Job costing and bookkeeping",
         ],
     },
+    "landscaping": {
+        "label": "landscaping companies",
+        "categories": ["Field-service management", "Invoicing & accounting", "CRM & marketing"],
+        "criteria": [
+            "Crew scheduling and recurring maintenance routes",
+            "Estimates, invoices, and seasonal contract billing",
+            "Customer follow-up for spring and fall cleanups",
+        ],
+    },
+    "cleaning": {
+        "label": "cleaning businesses",
+        "categories": ["Field-service management", "POS, payments & appointments", "Invoicing & accounting"],
+        "criteria": [
+            "Recurring job schedules and team assignments",
+            "Online booking, reminders, and card payments",
+            "Simple invoicing for residential and commercial clients",
+        ],
+    },
+    "salon": {
+        "label": "salons",
+        "categories": ["POS, payments & appointments", "CRM & marketing", "Invoicing & accounting"],
+        "criteria": [
+            "Online booking, deposits, and appointment reminders",
+            "Card payments, tips, and retail product sales",
+            "Client rebooking and marketing follow-ups",
+        ],
+    },
+    "mobile-mechanic": {
+        "label": "mobile mechanics",
+        "categories": ["Field-service management", "POS, payments & appointments", "Accounting"],
+        "criteria": [
+            "Dispatching jobs to a van or mobile bay",
+            "On-site estimates, invoices, and card payments",
+            "Customer history for repeat diagnostic work",
+        ],
+    },
+    "estate-sales": {
+        "label": "estate sale companies",
+        "categories": ["Sales CRM", "CRM & marketing", "Invoicing & accounting"],
+        "criteria": [
+            "Tracking consignors, sale dates, and follow-ups",
+            "Promoting upcoming sales without hype claims",
+            "Settlements, invoices, and simple bookkeeping",
+        ],
+    },
 }
 
 DEFAULT_PROFILE: dict[str, Any] = {
@@ -292,6 +337,7 @@ class CrewService:
         self.llm_hook = llm_hook
         self.llm_provider = llm_provider
         self.llm_model = llm_model
+        self.copy_hook: Callable[[str, dict[str, Any]], str | None] | None = None
         self.gate.register_executor(PUBLISH_ACTION, self._execute_publish_guide)
 
     # ---------------------------------------------------------------- strategist
@@ -299,10 +345,15 @@ class CrewService:
     def _profile(trade: str) -> tuple[str, dict[str, Any]]:
         key = slugify(trade)
         aliases = {
-            "barber": "barbershop", "barbers": "barbershop", "salon": "barbershop",
+            "barber": "barbershop", "barbers": "barbershop",
+            "hair-salon": "salon", "beauty-salon": "salon", "salons": "salon",
             "auto": "auto-repair", "mechanic": "auto-repair", "auto-shop": "auto-repair",
+            "mobile-mechanics": "mobile-mechanic", "mobilemechanic": "mobile-mechanic",
             "plumber": "plumbing", "contractor": "general-contractor", "contractors": "general-contractor",
             "heating-and-cooling": "hvac",
+            "landscape": "landscaping", "landscaper": "landscaping", "landscapers": "landscaping",
+            "cleaner": "cleaning", "cleaners": "cleaning", "cleaning-service": "cleaning",
+            "estate-sale": "estate-sales", "estate-sale-company": "estate-sales",
         }
         key = aliases.get(key, key)
         return key, TRADE_PROFILES.get(key, DEFAULT_PROFILE)
@@ -629,6 +680,88 @@ class CrewService:
                 else "Red Team blocked this guide; fix the findings and re-run the audit."
             ),
         }
+
+    def generate_copy(
+        self,
+        kind: str,
+        trade: str = "",
+        business_name: str = "",
+        location: str = "",
+        offer: str = "",
+    ) -> dict[str, Any]:
+        kind_key = (kind or "").strip().lower()
+        if kind_key not in ("storefront_headline", "outreach"):
+            raise ValueError("kind must be 'storefront_headline' or 'outreach'")
+        trade_key, profile = self._profile(trade or "general")
+        name = (business_name or "your business").strip()
+        area = (location or "your area").strip()
+        context = {
+            "kind": kind_key,
+            "trade": trade_key,
+            "profile": profile,
+            "business_name": name,
+            "location": area,
+            "offer": offer,
+        }
+        generation = "template"
+        copy = self._template_copy(kind_key, name, area, profile, offer)
+        if self.copy_hook is not None:
+            try:
+                candidate = self.copy_hook(kind_key, context)
+                if candidate:
+                    copy = candidate.strip()
+                    generation = "llm"
+                else:
+                    generation = "llm_fallback_template"
+            except Exception as exc:
+                generation = "llm_fallback_template"
+                log.warning("Copywriter LLM hook failed; using template", extra={"extra_fields": {"error": str(exc)}})
+        audit = self.audit_generated_copy(copy, kind_key)
+        self.cortex.remember(
+            "copywriter",
+            f"copy:{kind_key}:{trade_key}",
+            json.dumps({"generation": generation, "passed": audit["passed"], "business_name": name}),
+            "draft_created" if audit["passed"] else "red_team_failed",
+        )
+        return {
+            "kind": kind_key,
+            "trade": trade_key,
+            "copy": copy,
+            "generation": generation,
+            "red_team": audit,
+        }
+
+    @staticmethod
+    def _template_copy(kind: str, name: str, area: str, profile: dict[str, Any], offer: str) -> str:
+        label = profile.get("label") or "local businesses"
+        if kind == "storefront_headline":
+            return f"{name} — straightforward {label} serving {area}"
+        extra = f" {offer.strip()}" if offer.strip() else ""
+        return (
+            f"Hi {name}, I help {label} in {area} with a simple online presence and clear service pages."
+            f"{extra} This is a draft for operator review, not a live send."
+        )
+
+    def audit_generated_copy(self, copy: str, kind: str) -> dict[str, Any]:
+        text = (copy or "").lower()
+        checks: dict[str, dict[str, Any]] = {}
+        hits = [p for p in BANNED_PHRASES if p in text]
+        checks["no_hype_or_income_claims"] = {
+            "passed": not hits,
+            "detail": "No banned phrases" if not hits else "Banned/hype phrases found: " + ", ".join(hits),
+        }
+        checks["non_empty"] = {
+            "passed": bool((copy or "").strip()),
+            "detail": "Copy is present" if (copy or "").strip() else "Copy is empty",
+        }
+        if kind == "outreach":
+            honest = "draft" in text or "review" in text or "preview" in text
+            checks["honest_draft_language"] = {
+                "passed": honest,
+                "detail": "Outreach copy is framed as a draft" if honest else "Outreach copy should stay draft-only",
+            }
+        passed = all(c["passed"] for c in checks.values())
+        return {"passed": passed, "checks": checks}
 
     def status(self) -> dict[str, Any]:
         with self.db.session() as conn:

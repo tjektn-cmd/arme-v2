@@ -55,3 +55,11 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 - Modules: `GET /api/modules`, `PATCH /api/modules/{module}` (`outreach`, `local_sweep`, `niche_builder`, `supply_drop`, `affiliate`, `crew`).
 - Morning Brief: `GET /api/pulse/morning-brief`, `POST /api/pulse/morning-brief/notify`.
 - Telegram: set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Unset values no-op. `ARME_TELEGRAM_DRY_RUN` defaults to true.
+
+## Phase 3 routes
+- Public: `GET /guides` (published guides index), `GET /sitemap.xml` (published guides and storefronts only).
+- Deposits: `POST /api/supply-drop/deposits`, `GET /api/supply-drop/deposits` (dry-run default; live checkout gated). Signed payment webhooks mark lead deposits paid, record lead-tied revenue, and set the lead to `won`.
+- Distribution: `POST /api/affiliate/guides/{slug}/utm`, `POST /api/affiliate/guides/{slug}/social-draft`, `GET /api/affiliate/social-drafts` (drafts audited and queued; never auto-posted).
+- Copywriter: `POST /api/crew/copywriter` (LLM when configured, deterministic fallback otherwise; Red Team audited).
+- Trend Radar: `GET /api/trend-radar`, `POST /api/trend-radar/scan`.
+- Scheduler: `GET|POST /api/scheduler/jobs`, `PATCH /api/scheduler/jobs/{id}`, `GET /api/scheduler/runs`, `POST /api/scheduler/tick`. Jobs may only read, draft, and queue Governance approvals.

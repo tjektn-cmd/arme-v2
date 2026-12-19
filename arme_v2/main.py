@@ -23,15 +23,19 @@ from .modules.affiliate import AffiliateLinkError, AffiliateService
 from .modules.catalogs import CatalogService
 from .modules.crew import CrewService
 from .modules.demo_agency import DemoAgencyService
+from .modules.deposits import DepositService
+from .modules.distribution import DistributionService
 from .modules.llm import LLMClient
 from .modules.local_sweep import LocalSweepService
 from .modules.niche_builder import NicheBuilderService
 from .modules.outreach import OutreachService, verify_unsubscribe_token
 from .modules.pulse import PulseService
 from .modules.revenue import RevenueService
+from .modules.scheduler import SchedulerGuardrailError, SchedulerService
 from .modules.supply_drop import SupplyDropService, WebhookSignatureError
 from .modules.telegram import TelegramNotifier
 from .modules.toggles import TOGGLEABLE_MODULES, ModuleDisabledError, ModuleToggleService
+from .modules.trend_radar import TrendRadarService
 
 log = get_logger("arme_v2.main")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -203,6 +207,54 @@ class ModuleToggleRequest(BaseModel):
     enabled: bool
 
 
+class DepositCreateRequest(BaseModel):
+    lead_id: int
+    amount_usd: float = Field(..., gt=0)
+    description: str = ""
+    kind: str = "deposit"
+    provider: str | None = None
+    dry_run: bool = True
+    currency: str = "usd"
+
+
+class GuideUtmRequest(BaseModel):
+    utm_source: str = ""
+    utm_medium: str = "social"
+    utm_campaign: str = ""
+    utm_content: str = ""
+
+
+class SocialDraftRequest(BaseModel):
+    platform: str = "generic"
+    utm_source: str = ""
+    utm_medium: str = "social"
+    utm_campaign: str = ""
+
+
+class CopywriterRequest(BaseModel):
+    kind: str = Field(..., min_length=1)
+    trade: str = ""
+    business_name: str = ""
+    location: str = ""
+    offer: str = ""
+
+
+class SchedulerJobCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    job_type: str = Field(..., min_length=1, max_length=80)
+    interval_seconds: int = Field(3600, ge=30, le=86400)
+    enabled: bool = True
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class SchedulerJobUpdate(BaseModel):
+    name: str | None = None
+    job_type: str | None = None
+    interval_seconds: int | None = Field(None, ge=30, le=86400)
+    enabled: bool | None = None
+    payload: dict[str, Any] | None = None
+
+
 def _checkout_result_html(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -237,6 +289,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm_provider=cfg.resolved_llm_provider if cfg.llm_api_key else "",
         llm_model=cfg.resolved_llm_model if cfg.llm_api_key else "",
     )
+    if cfg.llm_api_key:
+        crew.copy_hook = llm_client.make_copywriter_hook()
     catalogs = CatalogService(db)
     revenue = RevenueService(db)
     toggles = ModuleToggleService(db)
@@ -244,6 +298,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pulse = PulseService(db, cfg, gate, telegram=telegram, revenue=revenue)
     demo_agency = DemoAgencyService(
         db, cfg, local_sweep, niche_builder, outreach, crew, toggles, pulse=pulse
+    )
+    deposits = DepositService(db, supply_drop, local_sweep, revenue)
+    distribution = DistributionService(db, cfg, affiliate, niche_builder, crew, gate)
+    trend_radar = TrendRadarService(db, crew.cortex)
+    scheduler = SchedulerService(db, cfg)
+    scheduler.register("trend_radar_scan", lambda _payload: trend_radar.scan())
+    scheduler.register("morning_brief_refresh", lambda _payload: pulse.morning_brief(persist=True))
+    scheduler.register(
+        "draft_pipeline_queue",
+        lambda payload: demo_agency.run(
+            lead_ids=payload.get("lead_ids"),
+            dry_run=True,
+            max_leads=int(payload.get("max_leads") or 10),
+        ),
     )
     affiliate.seed_starter_programs()
 
@@ -270,8 +338,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 extra={"extra_fields": {"token_prefix": cfg.api_token[:6] + "..."}},
             )
         pulse.start_watchdog()
+        scheduler.start_background()
         log.info("ARME v2 started", extra={"extra_fields": {"version": __version__, "wal": db.journal_mode()}})
         yield
+        await scheduler.stop_background()
         await pulse.stop_watchdog()
         log.info("ARME v2 stopped")
 
@@ -297,6 +367,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.toggles = toggles
     app.state.telegram = telegram
     app.state.demo_agency = demo_agency
+    app.state.deposits = deposits
+    app.state.distribution = distribution
+    app.state.trend_radar = trend_radar
+    app.state.scheduler = scheduler
 
     def _ensure_module(name: str) -> None:
         try:
@@ -596,6 +670,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_orders() -> dict[str, Any]:
         return {"orders": supply_drop.list_orders()}
 
+    @app.post("/api/supply-drop/deposits", dependencies=[Depends(require_auth)])
+    def create_deposit(req: DepositCreateRequest) -> dict[str, Any]:
+        try:
+            return deposits.create_request(
+                lead_id=req.lead_id,
+                amount_usd=req.amount_usd,
+                description=req.description,
+                kind=req.kind,
+                provider=req.provider,
+                dry_run=req.dry_run,
+                currency=req.currency,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/supply-drop/deposits", dependencies=[Depends(require_auth)])
+    def list_deposits(lead_id: int | None = None) -> dict[str, Any]:
+        return {"deposits": deposits.list_deposits(lead_id=lead_id)}
+
     @app.post("/api/supply-drop/payouts", dependencies=[Depends(require_auth)])
     def request_payout(req: PayoutRequest) -> dict[str, Any]:
         try:
@@ -618,7 +713,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/local-sweep/leads", dependencies=[Depends(require_auth)])
     def list_leads() -> dict[str, Any]:
-        return {"leads": local_sweep.list_leads()}
+        return {"leads": deposits.attach_status(local_sweep.list_leads())}
 
     @app.get("/api/local-sweep/leads.csv", dependencies=[Depends(require_auth)])
     def export_leads_csv() -> Response:
@@ -813,6 +908,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
+    @app.get("/guides", response_class=HTMLResponse)
+    def guides_index() -> HTMLResponse:
+        return HTMLResponse(content=distribution.guides_index_html(), status_code=200)
+
+    @app.get("/sitemap.xml")
+    def sitemap() -> Response:
+        return Response(content=distribution.sitemap_xml(), media_type="application/xml; charset=utf-8")
+
     @app.get("/guides/{slug}", response_class=HTMLResponse)
     def affiliate_guide(slug: str) -> HTMLResponse:
         content = affiliate.get_published_guide_html(slug)
@@ -899,6 +1002,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Guide not found")
         return {"guide": guide}
 
+    @app.post("/api/affiliate/guides/{slug}/utm", dependencies=[Depends(require_auth)])
+    def affiliate_guide_utm(slug: str, req: GuideUtmRequest) -> dict[str, Any]:
+        try:
+            return distribution.build_guide_utm(
+                slug,
+                utm_source=req.utm_source,
+                utm_medium=req.utm_medium,
+                utm_campaign=req.utm_campaign,
+                utm_content=req.utm_content,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/affiliate/guides/{slug}/social-draft", dependencies=[Depends(require_auth)])
+    def affiliate_social_draft(slug: str, req: SocialDraftRequest) -> dict[str, Any]:
+        try:
+            return distribution.create_social_draft(
+                slug,
+                platform=req.platform,
+                utm_source=req.utm_source,
+                utm_medium=req.utm_medium,
+                utm_campaign=req.utm_campaign,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.get("/api/affiliate/social-drafts", dependencies=[Depends(require_auth)])
+    def affiliate_social_drafts() -> dict[str, Any]:
+        return {"drafts": distribution.list_drafts()}
+
     # --- Virtual-Company Crew (Cortex, Strategist, Red Team, Governance) ---
 
     @app.post("/api/crew/strategist/generate", dependencies=[Depends(require_auth)])
@@ -936,6 +1073,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/crew/cortex", dependencies=[Depends(require_auth)])
     def crew_cortex(role: str | None = None, topic: str | None = None, limit: int = 50) -> dict[str, Any]:
         return {"entries": crew.cortex.recall(role=role, topic=topic, limit=max(1, min(limit, 200)))}
+
+    @app.post("/api/crew/copywriter", dependencies=[Depends(require_auth)])
+    def crew_copywriter(req: CopywriterRequest) -> dict[str, Any]:
+        try:
+            return crew.generate_copy(
+                kind=req.kind,
+                trade=req.trade,
+                business_name=req.business_name,
+                location=req.location,
+                offer=req.offer,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/trend-radar", dependencies=[Depends(require_auth)])
+    def trend_radar_latest() -> dict[str, Any]:
+        return trend_radar.latest_insights()
+
+    @app.post("/api/trend-radar/scan", dependencies=[Depends(require_auth)])
+    def trend_radar_scan() -> dict[str, Any]:
+        return trend_radar.scan()
+
+    @app.get("/api/scheduler/jobs", dependencies=[Depends(require_auth)])
+    def scheduler_jobs() -> dict[str, Any]:
+        return {"jobs": scheduler.list_jobs(), "safe_job_types": ["trend_radar_scan", "morning_brief_refresh", "draft_pipeline_queue"]}
+
+    @app.post("/api/scheduler/jobs", dependencies=[Depends(require_auth)])
+    def scheduler_create_job(req: SchedulerJobCreate) -> dict[str, Any]:
+        try:
+            return {"job": scheduler.create_job(**req.model_dump())}
+        except (SchedulerGuardrailError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.patch("/api/scheduler/jobs/{job_id}", dependencies=[Depends(require_auth)])
+    def scheduler_update_job(job_id: int, req: SchedulerJobUpdate) -> dict[str, Any]:
+        try:
+            return {"job": scheduler.update_job(job_id, **req.model_dump())}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except (SchedulerGuardrailError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/scheduler/runs", dependencies=[Depends(require_auth)])
+    def scheduler_runs() -> dict[str, Any]:
+        return {"runs": scheduler.list_runs()}
+
+    @app.post("/api/scheduler/tick", dependencies=[Depends(require_auth)])
+    def scheduler_tick() -> dict[str, Any]:
+        return scheduler.tick(force=False)
 
     # --- Catalogs ---
 

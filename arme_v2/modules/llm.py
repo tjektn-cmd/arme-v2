@@ -325,6 +325,39 @@ class LLMClient:
         )
         return self.complete(system_prompt, user_prompt)
 
+    def generate_copy(self, kind: str, context: dict[str, Any]) -> str | None:
+        profile = context.get("profile") or {}
+        banned = ", ".join(BANNED_PHRASES)
+        system_prompt = (
+            "You write short, honest marketing copy for local service businesses.\n"
+            "Return plain text only. No markdown, no HTML, no hype, no income claims.\n"
+            f"Never use these phrases: {banned}.\n"
+            "Do not invent prices, ratings, or guaranteed results."
+        )
+        user_prompt = (
+            f"Kind: {kind}\n"
+            f"Business: {context.get('business_name')}\n"
+            f"Location: {context.get('location')}\n"
+            f"Trade: {context.get('trade')} ({profile.get('label', '')})\n"
+            f"Offer: {context.get('offer') or ''}\n"
+            "If kind is outreach, include the word draft so it stays review-only.\n"
+            "Write one or two sentences."
+        )
+        return self.complete(system_prompt, user_prompt)
+
+    def make_copywriter_hook(self) -> Callable[[str, dict[str, Any]], str | None]:
+        def _hook(kind: str, context: dict[str, Any]) -> str | None:
+            try:
+                return self.generate_copy(kind, context)
+            except Exception as exc:
+                log.warning(
+                    "Copywriter LLM hook failed",
+                    extra={"extra_fields": {"error": self._redact(exc)}},
+                )
+                return None
+
+        return _hook
+
     def make_strategist_hook(self) -> Callable[[str, dict[str, Any]], str | None]:
         """Return a CrewService-compatible hook: (trade, context) -> html | None."""
 
