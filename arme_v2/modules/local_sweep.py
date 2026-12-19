@@ -5,6 +5,7 @@ Upgraded from OG ARME's claude-local_sweep.py:
 - Clean, explicitly labeled mock mode when no API key is configured (zero deceptive stubs)
 - Supports targeting_mode: 'all', 'no_website', or 'needs_upgrade' (fixing OG's empty-results issue)
 - Persists all discovered leads into SQLite
+- Deduplicates on normalized business name + address so re-running a sweep does not clone rows
 """
 
 from __future__ import annotations
@@ -14,12 +15,13 @@ from typing import Any
 import httpx
 
 from ..config import Settings
-from ..db import Database, utc_now
+from ..db import Database, normalize_lead_key, utc_now
 from ..logging_utils import get_logger
 
 log = get_logger("arme_v2.local_sweep")
 
 MAX_SWEEP_RESULTS = 20
+LEAD_STATUSES = ("new", "contacted", "replied", "won", "lost")
 
 
 class LocalSweepService:
@@ -63,45 +65,64 @@ class LocalSweepService:
                 "address": item.get("address", location),
                 "phone": item.get("phone", ""),
                 "website": item.get("website", ""),
+                "email": item.get("email", ""),
                 "has_website": has_web,
                 "score": score,
                 "targeting_mode": mode_key,
                 "source_mode": source_mode,
                 "location": location,
                 "keyword": keyword,
+                "status": "new",
+                "notes": "",
                 "created_at": utc_now(),
             }
+            lead["dedupe_key"] = normalize_lead_key(lead["name"], lead["address"])
             filtered.append(lead)
 
+        saved: list[dict[str, Any]] = []
+        skipped = 0
         with self.db.session() as conn:
             for lead in filtered:
-                conn.execute(
+                existing = conn.execute(
+                    "SELECT id FROM leads WHERE dedupe_key = ?",
+                    (lead["dedupe_key"],),
+                ).fetchone()
+                if existing:
+                    skipped += 1
+                    continue
+                cur = conn.execute(
                     """
                     INSERT INTO leads
-                        (name, address, phone, website, has_website, score, targeting_mode, source_mode, location, keyword, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (name, address, phone, website, email, has_website, score, targeting_mode,
+                         source_mode, location, keyword, status, notes, dedupe_key, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '', ?, ?)
                     """,
                     (
                         lead["name"],
                         lead["address"],
                         lead["phone"],
                         lead["website"],
+                        lead["email"],
                         1 if lead["has_website"] else 0,
                         lead["score"],
                         lead["targeting_mode"],
                         lead["source_mode"],
                         lead["location"],
                         lead["keyword"],
+                        lead["dedupe_key"],
                         lead["created_at"],
                     ),
                 )
+                lead["id"] = int(cur.lastrowid)
+                saved.append(lead)
 
         return {
             "source_mode": source_mode,
             "targeting_mode": mode_key,
             "total_scanned": len(candidates),
-            "leads_saved": len(filtered),
-            "leads": filtered,
+            "leads_saved": len(saved),
+            "leads_skipped_duplicate": skipped,
+            "leads": saved,
         }
 
     def _live_places_search(self, location: str, keyword: str, limit: int) -> list[dict[str, Any]]:
@@ -159,6 +180,62 @@ class LocalSweepService:
         with self.db.session() as conn:
             rows = conn.execute("SELECT * FROM leads ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             return [dict(r) for r in rows]
+
+    def get_lead(self, lead_id: int) -> dict[str, Any] | None:
+        with self.db.session() as conn:
+            row = conn.execute("SELECT * FROM leads WHERE id = ?", (int(lead_id),)).fetchone()
+            return dict(row) if row else None
+
+    def get_leads_by_ids(self, lead_ids: list[int]) -> list[dict[str, Any]]:
+        if not lead_ids:
+            return []
+        placeholders = ",".join("?" for _ in lead_ids)
+        with self.db.session() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM leads WHERE id IN ({placeholders})",
+                tuple(int(i) for i in lead_ids),
+            ).fetchall()
+        by_id = {int(r["id"]): dict(r) for r in rows}
+        return [by_id[i] for i in lead_ids if i in by_id]
+
+    def update_lead(self, lead_id: int, **fields: Any) -> dict[str, Any]:
+        lead = self.get_lead(lead_id)
+        if not lead:
+            raise KeyError(f"Lead {lead_id} not found")
+        allowed = {"email", "status", "notes", "phone", "website", "name", "address"}
+        updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if "status" in updates:
+            status = str(updates["status"]).strip().lower()
+            if status not in LEAD_STATUSES:
+                raise ValueError("status must be one of: new, contacted, replied, won, lost")
+            updates["status"] = status
+        if "email" in updates:
+            updates["email"] = str(updates["email"]).strip()
+        if "notes" in updates:
+            updates["notes"] = str(updates["notes"])
+        if "name" in updates or "address" in updates:
+            name = str(updates.get("name", lead["name"]))
+            address = str(updates.get("address", lead["address"]))
+            updates["name"] = name
+            updates["address"] = address
+            updates["dedupe_key"] = normalize_lead_key(name, address)
+        if updates:
+            sets = ", ".join(f"{k} = ?" for k in updates)
+            try:
+                with self.db.session() as conn:
+                    conn.execute(f"UPDATE leads SET {sets} WHERE id = ?", (*updates.values(), int(lead_id)))
+            except Exception as exc:
+                if "UNIQUE" in str(exc).upper():
+                    raise ValueError("Another lead already exists with that business name and address") from exc
+                raise
+        return self.get_lead(lead_id)  # type: ignore[return-value]
+
+    def mark_contacted(self, lead_id: int) -> None:
+        with self.db.session() as conn:
+            conn.execute(
+                "UPDATE leads SET status = 'contacted' WHERE id = ? AND status = 'new'",
+                (int(lead_id),),
+            )
 
     def status(self) -> dict[str, Any]:
         with self.db.session() as conn:

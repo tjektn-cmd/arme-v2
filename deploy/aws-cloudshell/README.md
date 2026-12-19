@@ -35,8 +35,11 @@ Never hardcode API keys in `.env` files or shell history. Store them in SSM unde
 aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_API_TOKEN --type SecureString --value "$(openssl rand -hex 24)" --overwrite
 # Optional live integrations (keep unset for safe dry-run/mock mode):
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/GOOGLE_PLACES_API_KEY --type SecureString --value "..." --overwrite
-# aws ssm put-parameter --region us-west-2 --name /arme-v2/STRIPE_API_KEY --type SecureString --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/STRIPE_SECRET_KEY --type SecureString --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/STRIPE_WEBHOOK_SECRET --type SecureString --value "..." --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/NOWPAYMENTS_API_KEY --type SecureString --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/NOWPAYMENTS_IPN_SECRET --type SecureString --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_PUBLIC_BASE_URL --type String --value "https://your-host.example" --overwrite
 ```
 
 ## 4. Manage the EC2 Host from CloudShell (No SSH Keys Needed)

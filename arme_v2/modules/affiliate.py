@@ -413,12 +413,69 @@ class AffiliateService:
             d = dict(r)
             d["is_configured"] = bool(d["is_configured"])
             links.append(d)
+        ranking = self.earnings_ranking()
         return {
             "total_clicks": total,
             "links": links,
             "by_utm_source": [dict(r) for r in by_source],
             "recent_clicks": [dict(r) for r in recent],
+            "links_by_earnings": ranking["links"],
+            "guides_by_earnings": ranking["guides"],
         }
+
+    def earnings_ranking(self) -> dict[str, Any]:
+        with self.db.session() as conn:
+            try:
+                link_rows = conn.execute(
+                    """
+                    SELECT l.slug, l.label, l.click_count,
+                           COALESCE(SUM(r.amount_usd), 0.0) AS earnings_usd
+                    FROM affiliate_links l
+                    LEFT JOIN revenue_entries r ON r.affiliate_slug = l.slug
+                    GROUP BY l.id
+                    ORDER BY earnings_usd DESC, l.click_count DESC, l.id ASC
+                    """
+                ).fetchall()
+                guide_rows = conn.execute(
+                    """
+                    SELECT g.slug, g.title, g.status,
+                           COALESCE(SUM(r.amount_usd), 0.0) AS earnings_usd
+                    FROM affiliate_guides g
+                    LEFT JOIN revenue_entries r ON r.guide_slug = g.slug
+                    GROUP BY g.id
+                    ORDER BY earnings_usd DESC, g.id DESC
+                    """
+                ).fetchall()
+            except Exception:
+                return {"links": [], "guides": []}
+        return {
+            "links": [
+                {
+                    "slug": r["slug"],
+                    "label": r["label"],
+                    "click_count": int(r["click_count"]),
+                    "earnings_usd": round(float(r["earnings_usd"]), 2),
+                }
+                for r in link_rows
+            ],
+            "guides": [
+                {
+                    "slug": r["slug"],
+                    "title": r["title"],
+                    "status": r["status"],
+                    "earnings_usd": round(float(r["earnings_usd"]), 2),
+                }
+                for r in guide_rows
+            ],
+        }
+
+    def list_clicks(self, limit: int = 5000) -> list[dict[str, Any]]:
+        with self.db.session() as conn:
+            rows = conn.execute(
+                "SELECT * FROM affiliate_clicks ORDER BY id ASC LIMIT ?",
+                (max(1, min(int(limit), 20000)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     # -------------------------------------------------------------------- guides
     def list_guides(self, include_html: bool = False) -> list[dict[str, Any]]:

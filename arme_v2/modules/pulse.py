@@ -17,10 +17,19 @@ log = get_logger("arme_v2.pulse")
 
 
 class PulseService:
-    def __init__(self, db: Database, settings: Settings, gate: GovernanceGate) -> None:
+    def __init__(
+        self,
+        db: Database,
+        settings: Settings,
+        gate: GovernanceGate,
+        telegram: Any = None,
+        revenue: Any = None,
+    ) -> None:
         self.db = db
         self.settings = settings
         self.gate = gate
+        self.telegram = telegram
+        self.revenue = revenue
         self._task: asyncio.Task[None] | None = None
 
     def check_guardrails(self, persist: bool = True) -> dict[str, Any]:
@@ -99,6 +108,44 @@ class PulseService:
             outreach_total = conn.execute("SELECT COUNT(*) FROM outreach_logs").fetchone()[0]
             pending_approvals = conn.execute("SELECT COUNT(*) FROM approvals WHERE status = 'pending'").fetchone()[0]
             runs_total = conn.execute("SELECT COUNT(*) FROM pipeline_runs").fetchone()[0]
+            dry_run_volume = conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0.0) FROM orders WHERE mode = 'dry_run'"
+            ).fetchone()[0]
+            paid_revenue = conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0.0) FROM orders WHERE status = 'paid' AND mode = 'live'"
+            ).fetchone()[0]
+            paid_orders = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE status = 'paid' AND mode = 'live'"
+            ).fetchone()[0]
+            affiliate_clicks = conn.execute("SELECT COUNT(*) FROM affiliate_clicks").fetchone()[0]
+            affiliate_links_configured = conn.execute(
+                "SELECT COUNT(*) FROM affiliate_links WHERE is_configured = 1"
+            ).fetchone()[0]
+            affiliate_guides_published = conn.execute(
+                "SELECT COUNT(*) FROM affiliate_guides WHERE status = 'published'"
+            ).fetchone()[0]
+            manual_revenue = 0.0
+            commission_revenue = 0.0
+            try:
+                manual_revenue = conn.execute(
+                    "SELECT COALESCE(SUM(amount_usd), 0.0) FROM revenue_entries WHERE kind = 'manual'"
+                ).fetchone()[0]
+                commission_revenue = conn.execute(
+                    "SELECT COALESCE(SUM(amount_usd), 0.0) FROM revenue_entries WHERE kind = 'affiliate_commission'"
+                ).fetchone()[0]
+            except Exception:
+                manual_revenue = 0.0
+                commission_revenue = 0.0
+
+        paid = round(float(paid_revenue), 2)
+        manual = round(float(manual_revenue), 2)
+        commissions = round(float(commission_revenue), 2)
+        ranking = {}
+        if self.revenue is not None:
+            ranking = {
+                "links_by_earnings": self.revenue.rank_links(),
+                "guides_by_earnings": self.revenue.rank_guides(),
+            }
 
         return {
             "storefronts_total": int(storefronts),
@@ -106,12 +153,107 @@ class PulseService:
             "products_total": int(products),
             "orders_total": int(orders_total),
             "orders_live": int(orders_live),
+            "orders_paid": int(paid_orders),
             "gross_order_volume_usd": round(float(revenue_usd), 2),
+            "dry_run_order_volume_usd": round(float(dry_run_volume), 2),
+            "paid_revenue_usd": paid,
+            "manual_revenue_usd": manual,
+            "affiliate_commission_usd": commissions,
+            "verified_revenue_usd": round(paid + manual + commissions, 2),
             "leads_total": int(leads_total),
             "outreach_total": int(outreach_total),
             "pending_approvals": int(pending_approvals),
             "pipeline_runs_total": int(runs_total),
+            "affiliate_clicks_total": int(affiliate_clicks),
+            "affiliate_links_configured": int(affiliate_links_configured),
+            "affiliate_guides_published": int(affiliate_guides_published),
+            **ranking,
         }
+
+    def morning_brief(self, persist: bool = True) -> dict[str, Any]:
+        metrics = self.metrics_summary()
+        guardrails = self.check_guardrails(persist=False)
+        pending = self.gate.list_approvals(status_filter="pending", limit=20)
+        with self.db.session() as conn:
+            recent_clicks = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT slug, utm_source, clicked_at FROM affiliate_clicks ORDER BY id DESC LIMIT 10"
+                ).fetchall()
+            ]
+            new_leads = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, name, email, targeting_mode, score, created_at FROM leads WHERE status = 'new' ORDER BY id DESC LIMIT 10"
+                ).fetchall()
+            ]
+            snapshots = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT status, alerts_json, created_at FROM watchdog_snapshots ORDER BY id DESC LIMIT 5"
+                ).fetchall()
+            ]
+        watchdog_alerts = list(guardrails.get("alerts") or [])
+        for snap in snapshots:
+            try:
+                watchdog_alerts.extend(json.loads(snap.get("alerts_json") or "[]"))
+            except json.JSONDecodeError:
+                continue
+        # Preserve order while dropping duplicates.
+        seen: set[str] = set()
+        unique_alerts = []
+        for alert in watchdog_alerts:
+            if alert not in seen:
+                seen.add(alert)
+                unique_alerts.append(alert)
+
+        brief = {
+            "generated_at": utc_now(),
+            "pending_approvals": pending,
+            "pending_approvals_count": len(pending),
+            "recent_clicks": recent_clicks,
+            "recent_clicks_count": len(recent_clicks),
+            "new_leads": new_leads,
+            "new_leads_count": len(new_leads),
+            "verified_revenue_usd": metrics.get("verified_revenue_usd", metrics.get("paid_revenue_usd", 0.0)),
+            "paid_revenue_usd": metrics.get("paid_revenue_usd", 0.0),
+            "manual_revenue_usd": metrics.get("manual_revenue_usd", 0.0),
+            "affiliate_commission_usd": metrics.get("affiliate_commission_usd", 0.0),
+            "watchdog_alerts": unique_alerts,
+            "guardrails": guardrails,
+            "metrics": metrics,
+        }
+        if persist:
+            with self.db.session() as conn:
+                conn.execute(
+                    "INSERT INTO morning_briefs (payload_json, created_at) VALUES (?, ?)",
+                    (json.dumps(brief, default=str), brief["generated_at"]),
+                )
+        return brief
+
+    def latest_morning_brief(self) -> dict[str, Any] | None:
+        with self.db.session() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM morning_briefs ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if not row:
+            return None
+        return json.loads(row["payload_json"])
+
+    def notify_morning_brief(self) -> dict[str, Any]:
+        brief = self.morning_brief(persist=True)
+        result = {"brief": brief, "telegram": None}
+        if self.telegram is not None:
+            result["telegram"] = self.telegram.notify(
+                "morning_brief",
+                (
+                    f"ARME Morning Brief: {brief['pending_approvals_count']} pending approval(s), "
+                    f"{brief['new_leads_count']} new lead(s), "
+                    f"verified revenue ${brief['verified_revenue_usd']:.2f}, "
+                    f"{len(brief['watchdog_alerts'])} watchdog alert(s)."
+                ),
+            )
+        return result
 
     def start_watchdog(self) -> None:
         if not self.settings.enable_scheduler or self._task is not None:
@@ -135,6 +277,8 @@ class PulseService:
                 snap = self.check_guardrails(persist=True)
                 if snap["alerts"]:
                     log.warning("Guardrail alert triggered", extra={"extra_fields": snap})
+                    if self.telegram is not None:
+                        self.telegram.notify("watchdog", "ARME watchdog: " + "; ".join(snap["alerts"]))
             except Exception as exc:
                 log.error("Watchdog check failed", extra={"extra_fields": {"error": str(exc)}})
             await asyncio.sleep(interval)

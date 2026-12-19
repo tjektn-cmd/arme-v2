@@ -104,7 +104,10 @@ class Settings:
 
     payment_provider: str = "dry_run"
     nowpayments_api_key: str = ""
+    nowpayments_ipn_secret: str = ""
     stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    public_base_url: str = "http://127.0.0.1:8080"
 
     google_places_api_key: str = ""
 
@@ -114,15 +117,26 @@ class Settings:
     smtp_pass: str = ""
     smtp_from: str = ""
 
+    outreach_physical_address: str = ""
+    backup_keep: int = 7
+
     llm_provider: str = "gemini"
     llm_api_key: str = ""
     llm_model: str = ""
     llm_base_url: str = ""
     llm_timeout_seconds: float = 45.0
 
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_dry_run: bool = True
+
     @property
     def storefronts_dir(self) -> Path:
         return self.data_dir / "storefronts"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
 
     @property
     def llm_configured(self) -> bool:
@@ -140,6 +154,7 @@ class Settings:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.storefronts_dir.mkdir(parents=True, exist_ok=True)
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
 
     def public_summary(self) -> dict[str, Any]:
         """Safe configuration view with zero raw secret values."""
@@ -156,12 +171,19 @@ class Settings:
             "daily_spend_cap_usd": self.daily_spend_cap_usd,
             "payment_provider": self.payment_provider,
             "nowpayments_configured": bool(self.nowpayments_api_key),
+            "nowpayments_ipn_configured": bool(self.nowpayments_ipn_secret),
             "stripe_configured": bool(self.stripe_secret_key),
+            "stripe_webhook_configured": bool(self.stripe_webhook_secret),
+            "public_base_url": self.public_base_url,
             "google_places_configured": bool(self.google_places_api_key),
             "smtp_configured": bool(self.smtp_host and self.smtp_user and self.smtp_pass),
+            "outreach_physical_address_configured": bool(self.outreach_physical_address),
+            "backup_keep": self.backup_keep,
             "llm_configured": self.llm_configured,
             "llm_provider": self.resolved_llm_provider,
             "llm_model": self.resolved_llm_model,
+            "telegram_configured": bool(self.telegram_bot_token and self.telegram_chat_id),
+            "telegram_dry_run": self.telegram_dry_run,
         }
 
     def to_public_dict(self) -> dict[str, Any]:
@@ -218,18 +240,26 @@ def load_settings(env_file: str | None = None) -> Settings:
         aws_secret_name=aws_secret_name,
         payment_provider=get("ARME_PAYMENT_PROVIDER", "dry_run").lower(),
         nowpayments_api_key=get("NOWPAYMENTS_API_KEY", ""),
+        nowpayments_ipn_secret=get("NOWPAYMENTS_IPN_SECRET", ""),
         stripe_secret_key=get("STRIPE_SECRET_KEY", ""),
+        stripe_webhook_secret=get("STRIPE_WEBHOOK_SECRET", ""),
+        public_base_url=get("ARME_PUBLIC_BASE_URL", "http://127.0.0.1:8080").rstrip("/"),
         google_places_api_key=get("GOOGLE_PLACES_API_KEY", ""),
         smtp_host=get("SMTP_HOST", ""),
         smtp_port=int(get("SMTP_PORT", "587")),
         smtp_user=get("SMTP_USER", ""),
         smtp_pass=get("SMTP_PASS", ""),
         smtp_from=get("SMTP_FROM", get("SMTP_USER", "")),
+        outreach_physical_address=get("ARME_OUTREACH_PHYSICAL_ADDRESS", ""),
+        backup_keep=max(1, int(get("ARME_BACKUP_KEEP", "7"))),
         llm_provider=normalize_llm_provider(get("ARME_LLM_PROVIDER", "gemini")),
         llm_api_key=get("ARME_LLM_API_KEY", ""),
         llm_model=get("ARME_LLM_MODEL", ""),
         llm_base_url=get("ARME_LLM_BASE_URL", ""),
         llm_timeout_seconds=_parse_timeout(get("ARME_LLM_TIMEOUT_SECONDS", "45")),
+        telegram_bot_token=get("TELEGRAM_BOT_TOKEN", ""),
+        telegram_chat_id=get("TELEGRAM_CHAT_ID", ""),
+        telegram_dry_run=get("ARME_TELEGRAM_DRY_RUN", "true").lower() in ("1", "true", "yes"),
     )
     settings.ensure_dirs()
     return settings

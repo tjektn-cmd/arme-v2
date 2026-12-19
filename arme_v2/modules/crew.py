@@ -450,6 +450,47 @@ class CrewService:
         return {"guide": self.affiliate.get_guide(slug), "rationale": rationale, "cortex_entry": memory}
 
     # ------------------------------------------------------------------ red team
+    def audit_demo_preview(self, html_content: str, outreach_copy: str, preview_url: str = "") -> dict[str, Any]:
+        """Audit a demo storefront preview plus outreach copy before Governance."""
+        html_lower = (html_content or "").lower()
+        copy_lower = (outreach_copy or "").lower()
+        checks: dict[str, dict[str, Any]] = {}
+
+        script_hit = "<script" in html_lower or "javascript:" in html_lower
+        checks["html_safety"] = {
+            "passed": not script_hit,
+            "detail": "Preview HTML has no script injection" if not script_hit else "Preview HTML contains script or javascript: URLs",
+        }
+
+        text_only = re.sub(r"<style[\s\S]*?</style>", " ", html_lower + " " + copy_lower)
+        text_only = re.sub(r"<[^>]+>", " ", text_only)
+        hits = [p for p in BANNED_PHRASES if p in text_only]
+        checks["no_hype_or_income_claims"] = {
+            "passed": not hits,
+            "detail": "No banned phrases" if not hits else "Banned/hype phrases found: " + ", ".join(hits),
+        }
+
+        preview_ok = bool(preview_url) and preview_url in (outreach_copy or "")
+        checks["preview_url_present"] = {
+            "passed": preview_ok,
+            "detail": "Outreach copy includes the private preview URL" if preview_ok else "Outreach copy is missing the preview URL",
+        }
+
+        honest = "preview" in copy_lower or "mockup" in copy_lower or "draft" in copy_lower
+        checks["honest_preview_language"] = {
+            "passed": honest,
+            "detail": "Outreach describes a preview/draft" if honest else "Outreach should describe the storefront as a preview or draft",
+        }
+
+        passed = all(c["passed"] for c in checks.values())
+        self.cortex.remember(
+            "red_team",
+            "demo_agency",
+            json.dumps({k: v["detail"] for k, v in checks.items()}),
+            "pass" if passed else "fail",
+        )
+        return {"passed": passed, "checks": checks}
+
     def red_team_audit(self, slug: str) -> dict[str, Any]:
         guide = self.affiliate.get_guide(slug)
         if not guide:
