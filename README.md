@@ -9,6 +9,8 @@ A lean, single-process, human-governed rebuild of ARME engineered for **AWS** an
   - `supply_drop`: Order & checkout service with pluggable NOWPayments & Stripe adapters (dry-run default; live checkout & payouts gated).
   - `local_sweep`: Real Google Places lead discovery with explicit `mock` mode when no API key is set (zero deceptive stubs).
   - `outreach`: Honest, compliance-first outreach with hard 10-message batch cap (simulated by default; live SMTP gated).
+  - `affiliate`: Tracked affiliate links (`/go/{slug}`) with click logging + analytics, and published comparison guides (`/guides/{slug}`). Starter SMB & trades programs are drafts with `unconfigured` links until you paste your own affiliate URL.
+  - `crew`: Lightweight virtual-company crew: shared `cortex_memory`, a deterministic Strategist that drafts FTC-disclosed buying guides, a Red Team auditor, and Governance-gated publishing (`publish_affiliate_guide`).
   - `pulse`: Telemetry, pipeline run history, and disk/spend guardrail watchdog.
 - **Human-in-the-Loop Governance Gate**: Every money-moving action, live outreach batch, or public publish blocks in SQLite until approved via the Live Console or API.
 - **Zero Hardcoded Secrets**: Env vars + optional AWS SSM Parameter Store / Secrets Manager loader.
@@ -24,3 +26,12 @@ uvicorn arme_v2.main:app --reload
 
 ## AWS CloudShell Deployment
 See `deploy/aws-cloudshell/README.md`.
+
+## Affiliate & Crew API (authenticated unless noted)
+- Public: `GET /go/{slug}` (302 to your affiliate URL; 400 if unconfigured, 404 if unknown), `GET /guides/{slug}` (published guides only).
+- `GET|POST /api/affiliate/programs`, `PATCH /api/affiliate/programs/{id}`, `POST /api/affiliate/seed`
+- `GET|POST /api/affiliate/links`, `PATCH /api/affiliate/links/{slug}` (set `destination_url` to your affiliate link)
+- `GET /api/affiliate/analytics`, `GET /api/affiliate/guides`, `GET /api/affiliate/guides/{slug}`
+- `POST /api/crew/strategist/generate`, `POST /api/crew/red-team/{slug}`, `POST /api/crew/guides/{slug}/submit`, `POST /api/crew/run`, `GET /api/crew/cortex`
+
+Verified program list: `docs/affiliate-programs-smb-trades.md`.

@@ -83,6 +83,40 @@
       </table>
     </section>
 
+
+    <section class="card">
+      <h2>Affiliate &amp; Crew <span class="pill pending">SMB &amp; trades software</span></h2>
+      <p class="muted" style="margin-bottom:0.85rem;">Starter programs are drafts. Paste your own affiliate URL for a slug to configure it; links stay <em>unconfigured</em> (and /go/ refuses them) until you do. Guides only go live after Red Team passes and you approve them in the queue above.</p>
+      <div class="controls" style="margin-bottom:0.9rem; align-items:center;">
+        <select id="crewTrade" style="background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 0.45rem; padding: 0.45rem 0.7rem;">
+          <option value="hvac">HVAC</option>
+          <option value="plumbing">Plumbing</option>
+          <option value="barbershop">Barbershop</option>
+          <option value="auto-repair">Auto repair</option>
+          <option value="general-contractor">General contractor</option>
+        </select>
+        <button onclick="runCrew()">Run Strategist &rarr; Red Team &rarr; Governance</button>
+        <button class="secondary" onclick="seedAffiliate()">Re-seed Starter Catalog</button>
+        <span class="muted" id="affStats"></span>
+      </div>
+      <div id="crewResult" class="banner" style="margin-bottom:0.9rem; display:none;"></div>
+      <h2 style="font-size:0.9rem;">Programs &amp; Tracked Links</h2>
+      <table>
+        <thead><tr><th>Program</th><th>Category</th><th>Commission</th><th>Slug</th><th>Status</th><th>Clicks</th><th>Your affiliate URL</th></tr></thead>
+        <tbody id="affLinksBody"><tr><td colspan="7" class="muted">Not connected.</td></tr></tbody>
+      </table>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Guides</h2>
+      <table>
+        <thead><tr><th>Slug</th><th>Trade</th><th>Status</th><th>Red Team</th><th>Actions</th></tr></thead>
+        <tbody id="affGuidesBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
+      </table>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Cortex Memory (shared crew memory)</h2>
+      <table>
+        <thead><tr><th>#</th><th>Role</th><th>Topic</th><th>Outcome</th><th>Entry</th></tr></thead>
+        <tbody id="cortexBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
+      </table>
+    </section>
+
     <section class="grid-4">
       <div class="card">
         <h2>Recent Orders</h2>
@@ -141,8 +175,8 @@
           ap.approvals.forEach(function(item) {
             var tr = document.createElement("tr");
             var actions = item.status === "pending"
-              ? '<button class="approve" onclick="decide('' + item.id + '', 'approve')">Approve</button> ' +
-                '<button class="reject" onclick="decide('' + item.id + '', 'reject')">Reject</button>'
+              ? '<button class="approve" onclick="decide(\'' + item.id + '\', \'approve\')">Approve</button> ' +
+                '<button class="reject" onclick="decide(\'' + item.id + '\', \'reject\')">Reject</button>'
               : '<span class="muted">' + item.status + '</span>';
             tr.innerHTML = "<td>" + item.id + "</td><td>" + item.module + "</td><td>" + item.action_type +
               "</td><td>" + item.summary + "</td><td>$" + item.estimated_cost_usd.toFixed(2) +
@@ -163,6 +197,8 @@
         lb.innerHTML = lds.leads.length ? lds.leads.slice(0, 8).map(function(l) {
           return "<tr><td>" + l.name + "</td><td>" + l.score + "</td><td>" + l.source_mode + "</td></tr>";
         }).join("") : '<tr><td colspan="3" class="muted">No leads yet.</td></tr>';
+
+        await refreshAffiliate();
 
         setBanner("Connected to ARME v2 (" + ov.version + "). All core spine modules healthy.");
       } catch (e) {
@@ -195,6 +231,95 @@
         setBanner("Watchdog snapshot recorded.");
         refreshAll();
       } catch (e) { setBanner("Watchdog error: " + e.message); }
+    }
+
+    function esc(v) {
+      return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function(c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    async function refreshAffiliate() {
+      var progs = (await api("/api/affiliate/programs")).programs;
+      var links = (await api("/api/affiliate/links")).links;
+      var stats = (await api("/api/affiliate/analytics"));
+      var byId = {};
+      progs.forEach(function(p) { byId[p.id] = p; });
+      var configured = links.filter(function(l) { return l.is_configured; }).length;
+      document.getElementById("affStats").textContent = progs.length + " programs | " + configured + "/" + links.length + " links configured | " + stats.total_clicks + " clicks";
+      var lb = document.getElementById("affLinksBody");
+      lb.innerHTML = links.length ? links.map(function(l) {
+        var p = byId[l.program_id] || {};
+        var st = l.is_configured ? '<span class="pill ok">configured</span>' : '<span class="pill pending">unconfigured</span>';
+        var signup = p.signup_url ? ' <a href="' + esc(p.signup_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">signup</a>' : "";
+        return "<tr><td>" + esc(p.name || l.label) + signup + "</td><td>" + esc(p.category || "") + "</td><td class=\"muted\">" + esc(p.commission_summary || "") +
+          "</td><td>/go/" + esc(l.slug) + "</td><td>" + st + "</td><td>" + esc(l.click_count) + "</td><td>" +
+          '<input type="text" id="affurl-' + esc(l.slug) + '" placeholder="' + (l.is_configured ? esc(l.destination_url) : "https://... your affiliate link") + '" style="width:220px;"> ' +
+          '<button class="secondary" data-slug="' + esc(l.slug) + '" onclick="saveAffUrl(this.getAttribute(\'data-slug\'))">Save</button></td></tr>';
+      }).join("") : '<tr><td colspan="7" class=\"muted\">No affiliate links yet.</td></tr>';
+
+      var guides = (await api("/api/affiliate/guides")).guides;
+      var gb = document.getElementById("affGuidesBody");
+      gb.innerHTML = guides.length ? guides.map(function(g) {
+        var rt = g.red_team_notes ? (g.red_team_passed ? '<span class="pill ok">pass</span>' : '<span class="pill err">fail</span>') : '<span class=\"muted\">not audited</span>';
+        var acts = '<button class="secondary" data-slug="' + esc(g.slug) + '" onclick="auditGuide(this.getAttribute(\'data-slug\'))">Red Team</button> ';
+        if (g.red_team_passed && g.status === "draft") {
+          acts += '<button data-slug="' + esc(g.slug) + '" onclick="submitGuide(this.getAttribute(\'data-slug\'))">Submit to Governance</button> ';
+        }
+        if (g.status === "published") {
+          acts += '<a href="/guides/' + esc(g.slug) + '" target="_blank" rel="noopener" style="color:var(--accent);">view</a>';
+        }
+        return "<tr><td>" + esc(g.slug) + "</td><td>" + esc(g.trade_niche) + "</td><td>" + esc(g.status) + "</td><td>" + rt + "</td><td>" + acts + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class=\"muted\">No guides yet. Run the crew loop to draft one.</td></tr>';
+
+      var cx = (await api("/api/crew/cortex?limit=15")).entries;
+      var cb = document.getElementById("cortexBody");
+      cb.innerHTML = cx.length ? cx.map(function(e) {
+        return "<tr><td>" + esc(e.id) + "</td><td>" + esc(e.role) + "</td><td>" + esc(e.topic) + "</td><td>" + esc(e.outcome) + "</td><td class=\"muted\">" + esc(e.entry) + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class=\"muted\">Cortex memory is empty.</td></tr>';
+    }
+    function showCrewResult(msg) {
+      var el = document.getElementById("crewResult");
+      el.style.display = "block";
+      el.textContent = msg;
+    }
+    async function saveAffUrl(slug) {
+      var val = document.getElementById("affurl-" + slug).value.trim();
+      try {
+        var r = await api("/api/affiliate/links/" + encodeURIComponent(slug), { method: "PATCH", body: JSON.stringify({ destination_url: val || "unconfigured" }) });
+        setBanner("Link /go/" + slug + (r.link.is_configured ? " configured." : " reset to unconfigured."));
+        refreshAll();
+      } catch (e) { setBanner("Save failed: " + e.message); }
+    }
+    async function runCrew() {
+      var trade = document.getElementById("crewTrade").value;
+      try {
+        var r = await api("/api/crew/run", { method: "POST", body: JSON.stringify({ trade: trade }) });
+        var checks = Object.keys(r.red_team.checks).map(function(k) { return k + ": " + (r.red_team.checks[k].passed ? "PASS" : "FAIL (" + r.red_team.checks[k].detail + ")"); }).join(" | ");
+        showCrewResult("Guide " + r.guide.slug + " (" + r.guide.status + ") — Red Team " + (r.red_team.passed ? "PASSED" : "FAILED") + ". " + checks + ". " + r.next_step);
+        refreshAll();
+      } catch (e) { setBanner("Crew error: " + e.message); }
+    }
+    async function auditGuide(slug) {
+      try {
+        var r = await api("/api/crew/red-team/" + encodeURIComponent(slug), { method: "POST" });
+        var checks = Object.keys(r.checks).map(function(k) { return k + ": " + (r.checks[k].passed ? "PASS" : "FAIL (" + r.checks[k].detail + ")"); }).join(" | ");
+        showCrewResult("Red Team audit of " + slug + ": " + (r.passed ? "PASSED" : "FAILED") + ". " + checks);
+        refreshAll();
+      } catch (e) { setBanner("Audit error: " + e.message); }
+    }
+    async function submitGuide(slug) {
+      try {
+        var r = await api("/api/crew/guides/" + encodeURIComponent(slug) + "/submit", { method: "POST" });
+        showCrewResult("Guide " + slug + " queued for approval (" + r.approval.id + "). Approve it in the queue above to publish.");
+        refreshAll();
+      } catch (e) { setBanner("Submit blocked: " + e.message); }
+    }
+    async function seedAffiliate() {
+      try {
+        var r = await api("/api/affiliate/seed", { method: "POST" });
+        setBanner("Starter catalog: " + r.created_programs + " new program(s), " + r.created_links + " new link(s).");
+        refreshAll();
+      } catch (e) { setBanner("Seed error: " + e.message); }
     }
     if (getToken()) { refreshAll(); }
   </script>

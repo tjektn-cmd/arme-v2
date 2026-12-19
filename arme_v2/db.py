@@ -115,6 +115,64 @@ CREATE TABLE IF NOT EXISTS watchdog_snapshots (
     alerts_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS affiliate_programs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT '',
+    target_trade TEXT NOT NULL DEFAULT '',
+    signup_url TEXT NOT NULL DEFAULT '',
+    commission_summary TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS affiliate_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    program_id INTEGER,
+    label TEXT NOT NULL DEFAULT '',
+    destination_url TEXT NOT NULL DEFAULT 'unconfigured',
+    is_configured INTEGER NOT NULL DEFAULT 0,
+    click_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (program_id) REFERENCES affiliate_programs(id)
+);
+
+CREATE TABLE IF NOT EXISTS affiliate_clicks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    link_id INTEGER NOT NULL,
+    slug TEXT NOT NULL,
+    referrer TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    utm_source TEXT NOT NULL DEFAULT '',
+    utm_campaign TEXT NOT NULL DEFAULT '',
+    clicked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS affiliate_guides (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    trade_niche TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    html_content TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    red_team_passed INTEGER NOT NULL DEFAULT 0,
+    red_team_notes TEXT NOT NULL DEFAULT '',
+    approval_id TEXT,
+    created_at TEXT NOT NULL,
+    published_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS cortex_memory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    entry TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 """
 
 

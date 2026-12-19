@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -19,6 +19,8 @@ from .logging_utils import configure_logging, get_logger
 from .modules.local_sweep import LocalSweepService
 from .modules.niche_builder import NicheBuilderService
 from .modules.outreach import OutreachService
+from .modules.affiliate import AffiliateLinkError, AffiliateService
+from .modules.crew import CrewService
 from .modules.pulse import PulseService
 from .modules.supply_drop import SupplyDropService
 
@@ -88,6 +90,41 @@ class ClosedLoopRequest(BaseModel):
     keyword: str = "appliance repair"
 
 
+class AffiliateProgramCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    category: str = ""
+    target_trade: str = ""
+    signup_url: str = ""
+    commission_summary: str = ""
+    status: str = "draft"
+
+
+class AffiliateProgramUpdate(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    target_trade: str | None = None
+    signup_url: str | None = None
+    commission_summary: str | None = None
+    status: str | None = None
+
+
+class AffiliateLinkCreate(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=80)
+    program_id: int | None = None
+    label: str = ""
+    destination_url: str | None = None
+
+
+class AffiliateLinkUpdate(BaseModel):
+    label: str | None = None
+    program_id: int | None = None
+    destination_url: str | None = None
+
+
+class CrewGuideRequest(BaseModel):
+    trade: str = Field("hvac", min_length=1, max_length=80)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or load_settings()
     configure_logging(cfg.log_level)
@@ -99,6 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     local_sweep = LocalSweepService(db, cfg)
     outreach = OutreachService(db, cfg, gate)
     pulse = PulseService(db, cfg, gate)
+    affiliate = AffiliateService(db)
+    crew = CrewService(db, affiliate, gate)
+    affiliate.seed_starter_programs()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -127,6 +167,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.local_sweep = local_sweep
     app.state.outreach = outreach
     app.state.pulse = pulse
+    app.state.affiliate = affiliate
+    app.state.crew = crew
 
     # --- Public Routes (Health + Live Console HTML Shell + Storefront Previews) ---
 
@@ -172,6 +214,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "supply_drop": supply_drop.status(),
                 "local_sweep": local_sweep.status(),
                 "outreach": outreach.status(),
+                "affiliate": affiliate.status(),
+                "crew": crew.status(),
             },
         }
 
@@ -334,6 +378,149 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/pulse/metrics", dependencies=[Depends(require_auth)])
     def pulse_metrics() -> dict[str, Any]:
         return {"metrics": pulse.metrics_summary(), "guardrails": pulse.check_guardrails(persist=False)}
+
+
+    # --- Affiliate public routes (tracked redirects + published guides) ---
+
+    @app.get("/go/{slug}")
+    def affiliate_go(
+        slug: str,
+        request: Request,
+        utm_source: str = "",
+        utm_campaign: str = "",
+    ) -> RedirectResponse:
+        try:
+            dest = affiliate.resolve_and_log_click(
+                slug,
+                referrer=request.headers.get("referer", ""),
+                user_agent=request.headers.get("user-agent", ""),
+                utm_source=utm_source,
+                utm_campaign=utm_campaign,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Affiliate link not found")
+        except AffiliateLinkError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return RedirectResponse(
+            url=dest,
+            status_code=302,
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
+    @app.get("/guides/{slug}", response_class=HTMLResponse)
+    def affiliate_guide(slug: str) -> HTMLResponse:
+        content = affiliate.get_published_guide_html(slug)
+        if content is None:
+            raise HTTPException(status_code=404, detail="Guide not found")
+        return HTMLResponse(
+            content=content,
+            status_code=200,
+            headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    # --- Affiliate authenticated API ---
+
+    @app.post("/api/affiliate/seed", dependencies=[Depends(require_auth)])
+    def affiliate_seed() -> dict[str, Any]:
+        return affiliate.seed_starter_programs()
+
+    @app.get("/api/affiliate/programs", dependencies=[Depends(require_auth)])
+    def affiliate_programs() -> dict[str, Any]:
+        return {"programs": affiliate.list_programs()}
+
+    @app.post("/api/affiliate/programs", dependencies=[Depends(require_auth)])
+    def affiliate_create_program(req: AffiliateProgramCreate) -> dict[str, Any]:
+        try:
+            return {"program": affiliate.create_program(**req.model_dump())}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.patch("/api/affiliate/programs/{program_id}", dependencies=[Depends(require_auth)])
+    def affiliate_update_program(program_id: int, req: AffiliateProgramUpdate) -> dict[str, Any]:
+        try:
+            return {"program": affiliate.update_program(program_id, **req.model_dump())}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/affiliate/links", dependencies=[Depends(require_auth)])
+    def affiliate_links() -> dict[str, Any]:
+        return {"links": affiliate.list_links()}
+
+    @app.post("/api/affiliate/links", dependencies=[Depends(require_auth)])
+    def affiliate_create_link(req: AffiliateLinkCreate) -> dict[str, Any]:
+        try:
+            return {"link": affiliate.create_link(**req.model_dump())}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.patch("/api/affiliate/links/{slug}", dependencies=[Depends(require_auth)])
+    def affiliate_update_link(slug: str, req: AffiliateLinkUpdate) -> dict[str, Any]:
+        try:
+            return {"link": affiliate.update_link(slug, **req.model_dump())}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/affiliate/analytics", dependencies=[Depends(require_auth)])
+    def affiliate_analytics() -> dict[str, Any]:
+        return affiliate.analytics_summary()
+
+    @app.get("/api/affiliate/guides", dependencies=[Depends(require_auth)])
+    def affiliate_guides() -> dict[str, Any]:
+        return {"guides": affiliate.list_guides()}
+
+    @app.get("/api/affiliate/guides/{slug}", dependencies=[Depends(require_auth)])
+    def affiliate_guide_detail(slug: str) -> dict[str, Any]:
+        guide = affiliate.get_guide(slug)
+        if not guide:
+            raise HTTPException(status_code=404, detail="Guide not found")
+        return {"guide": guide}
+
+    # --- Virtual-Company Crew (Cortex, Strategist, Red Team, Governance) ---
+
+    @app.post("/api/crew/strategist/generate", dependencies=[Depends(require_auth)])
+    def crew_strategist(req: CrewGuideRequest) -> dict[str, Any]:
+        try:
+            return crew.strategist_generate(req.trade)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/crew/red-team/{slug}", dependencies=[Depends(require_auth)])
+    def crew_red_team(slug: str) -> dict[str, Any]:
+        try:
+            return crew.red_team_audit(slug)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/crew/guides/{slug}/submit", dependencies=[Depends(require_auth)])
+    def crew_submit(slug: str) -> dict[str, Any]:
+        try:
+            return crew.submit_for_approval(slug)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/crew/run", dependencies=[Depends(require_auth)])
+    def crew_run(req: CrewGuideRequest) -> dict[str, Any]:
+        try:
+            return crew.run_loop(req.trade)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/crew/cortex", dependencies=[Depends(require_auth)])
+    def crew_cortex(role: str | None = None, topic: str | None = None, limit: int = 50) -> dict[str, Any]:
+        return {"entries": crew.cortex.recall(role=role, topic=topic, limit=max(1, min(limit, 200)))}
 
     return app
 
