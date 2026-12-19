@@ -1,0 +1,173 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ARME v2 lean single-node stack on Amazon Linux 2023 (t3.micro, Docker Compose, SSM/Secrets IAM, disk-cleanup cron, systemd auto-start)"
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+    Description: Free-tier-friendly EC2 instance type.
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR allowed to reach ARME v2 Live Console (restrict to your IP/32 for production).
+  RepoUrl:
+    Type: String
+    Default: ""
+    Description: Optional Git URL for ARME v2 repo to clone on boot (leave blank if syncing via SSM/SCP).
+  SsmPrefix:
+    Type: String
+    Default: /arme-v2/
+    Description: AWS SSM Parameter Store prefix for runtime config and secrets.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  ArmeV2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: ArmeV2SecretsAndLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/arme-v2/*"
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:arme-v2/*"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/arme-v2/*"
+
+  ArmeV2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref ArmeV2Role
+
+  ArmeV2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ARME v2 Live Console & API access
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: !Ref AllowedCidr
+
+  ArmeV2LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /arme-v2/app
+      RetentionInDays: 14
+
+  ArmeV2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref ArmeV2InstanceProfile
+      SecurityGroupIds:
+        - !Ref ArmeV2SecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+      Tags:
+        - Key: Name
+          Value: arme-v2-node
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+
+          dnf update -y
+          dnf install -y docker git cronie
+          systemctl enable --now docker crond
+
+          # Install Docker Compose v2 plugin
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64" \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+          mkdir -p /opt/arme-v2/data
+          if [ -n "${RepoUrl}" ]; then
+            git clone "${RepoUrl}" /opt/arme-v2/src || true
+          fi
+
+          cat <<'EOF' > /opt/arme-v2/.env
+          ARME_HOST=0.0.0.0
+          ARME_PORT=8000
+          ARME_DATA_DIR=/app/data
+          ARME_AWS_SSM_PREFIX=${SsmPrefix}
+          AWS_REGION=${AWS::Region}
+          EOF
+
+          # Daily disk-cleanup cron (fixes OG ARME disk-exhaustion crash loops)
+          cat <<'EOF' > /etc/cron.d/arme-v2-cleanup
+          15 3 * * * root docker system prune -af --filter "until=168h" >/dev/null 2>&1
+          30 3 * * * root journalctl --vacuum-time=7d >/dev/null 2>&1
+          EOF
+          chmod 644 /etc/cron.d/arme-v2-cleanup
+
+          # Systemd auto-start unit for ARME v2
+          cat <<'EOF' > /etc/systemd/system/arme-v2.service
+          [Unit]
+          Description=ARME v2 Autonomous Revenue Machine Engine
+          Requires=docker.service
+          After=docker.service network-online.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          WorkingDirectory=/opt/arme-v2/src
+          ExecStart=/usr/bin/docker compose --env-file /opt/arme-v2/.env up -d --build
+          ExecStop=/usr/bin/docker compose down
+          TimeoutStartSec=300
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+
+          systemctl daemon-reload
+          systemctl enable arme-v2.service
+          if [ -f /opt/arme-v2/src/docker-compose.yml ]; then
+            systemctl start arme-v2.service
+          fi
+
+Outputs:
+  InstanceId:
+    Description: EC2 Instance ID (connect via AWS Systems Manager Session Manager)
+    Value: !Ref ArmeV2Instance
+  PublicIp:
+    Description: Public IPv4 of ARME v2 node
+    Value: !GetAtt ArmeV2Instance.PublicIp
+  ConsoleUrl:
+    Description: ARME v2 Live Console URL
+    Value: !Sub "http://${ArmeV2Instance.PublicIp}:8000/console"
+  SsmStartSessionCommand:
+    Description: Open a shell on the EC2 host directly from AWS CloudShell
+    Value: !Sub "aws ssm start-session --target ${ArmeV2Instance}"
