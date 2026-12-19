@@ -8,7 +8,8 @@ from typing import Any
 
 from ..db import Database, utc_now
 
-REVENUE_KINDS = ("manual", "affiliate_commission")
+REVENUE_KINDS = ("manual", "affiliate_commission", "deposit", "service_payment")
+ATTRIBUTION_ONLY_KINDS = ("deposit", "service_payment")
 REVENUE_CSV_FIELDS = (
     "kind",
     "amount_usd",
@@ -34,10 +35,12 @@ class RevenueService:
         utm_source: str = "",
         occurred_at: str = "",
         currency: str = "usd",
+        lead_id: int | None = None,
+        order_id: str = "",
     ) -> dict[str, Any]:
         kind_key = (kind or "manual").strip().lower()
         if kind_key not in REVENUE_KINDS:
-            raise ValueError("kind must be 'manual' or 'affiliate_commission'")
+            raise ValueError("kind must be 'manual', 'affiliate_commission', 'deposit', or 'service_payment'")
         try:
             amount = round(float(amount_usd), 2)
         except (TypeError, ValueError) as exc:
@@ -54,13 +57,19 @@ class RevenueService:
 
         now = utc_now()
         occurred = (occurred_at or "").strip() or now
+        lead_val = int(lead_id) if lead_id not in (None, "") else None
+        order_key = (order_id or "").strip()
+        if order_key:
+            existing = self.get_entry_by_order_id(order_key)
+            if existing:
+                return existing
         with self.db.session() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO revenue_entries
                     (kind, amount_usd, currency, description, affiliate_slug, guide_slug,
-                     utm_source, occurred_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     utm_source, lead_id, order_id, occurred_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kind_key,
@@ -70,12 +79,22 @@ class RevenueService:
                     slug,
                     guide,
                     (utm_source or "").strip()[:120],
+                    lead_val,
+                    order_key,
                     occurred,
                     now,
                 ),
             )
             entry_id = int(cur.lastrowid)
         return self.get_entry(entry_id)  # type: ignore[return-value]
+
+    def get_entry_by_order_id(self, order_id: str) -> dict[str, Any] | None:
+        key = (order_id or "").strip()
+        if not key:
+            return None
+        with self.db.session() as conn:
+            row = conn.execute("SELECT * FROM revenue_entries WHERE order_id = ?", (key,)).fetchone()
+            return dict(row) if row else None
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         with self.db.session() as conn:
@@ -134,14 +153,19 @@ class RevenueService:
             commissions = conn.execute(
                 "SELECT COALESCE(SUM(amount_usd), 0.0) FROM revenue_entries WHERE kind = 'affiliate_commission'"
             ).fetchone()[0]
+            deposits = conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0.0) FROM revenue_entries WHERE kind IN ('deposit', 'service_payment')"
+            ).fetchone()[0]
             entries = conn.execute("SELECT COUNT(*) FROM revenue_entries").fetchone()[0]
         paid_f = round(float(paid), 2)
         manual_f = round(float(manual), 2)
         commission_f = round(float(commissions), 2)
+        deposit_f = round(float(deposits), 2)
         return {
             "paid_order_revenue_usd": paid_f,
             "manual_revenue_usd": manual_f,
             "affiliate_commission_usd": commission_f,
+            "lead_deposit_revenue_usd": deposit_f,
             "manual_and_commission_usd": round(manual_f + commission_f, 2),
             "verified_revenue_usd": round(paid_f + manual_f + commission_f, 2),
             "entries_total": int(entries),

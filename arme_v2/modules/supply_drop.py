@@ -269,12 +269,15 @@ class SupplyDropService:
         dry_run: bool = True,
         currency: str = "usd",
         storefront_slug: str = "",
+        lead_id: int | None = None,
+        order_kind: str = "product",
     ) -> dict[str, Any]:
         product = self.get_product(sku)
         if not product:
             raise KeyError(f"Product SKU '{sku}' not found")
 
         chosen_provider = (provider or self.settings.payment_provider or "dry_run").lower()
+        kind = (order_kind or "product").strip().lower() or "product"
         if not dry_run:
             # Money-moving live checkout requires explicit human approval.
             approval = self.gate.request_approval(
@@ -288,6 +291,8 @@ class SupplyDropService:
                     "provider": chosen_provider,
                     "currency": currency,
                     "storefront_slug": storefront_slug or (product.get("storefront_slug") or ""),
+                    "lead_id": int(lead_id) if lead_id is not None else None,
+                    "order_kind": kind,
                 },
                 estimated_cost_usd=0.0,
             )
@@ -306,6 +311,8 @@ class SupplyDropService:
             dry_run=True,
             approval_id=None,
             storefront_slug=storefront_slug or (product.get("storefront_slug") or ""),
+            lead_id=lead_id,
+            order_kind=kind,
         )
 
     def request_payout(self, amount_usd: float, destination: str, memo: str = "") -> dict[str, Any]:
@@ -331,6 +338,8 @@ class SupplyDropService:
             dry_run=False,
             approval_id=approval_id,
             storefront_slug=str(payload.get("storefront_slug") or ""),
+            lead_id=payload.get("lead_id"),
+            order_kind=str(payload.get("order_kind") or "product"),
         )
 
     def _execute_approved_payout(self, payload: dict[str, Any], approval_id: str) -> dict[str, Any]:
@@ -357,18 +366,22 @@ class SupplyDropService:
         dry_run: bool,
         approval_id: str | None,
         storefront_slug: str = "",
+        lead_id: int | None = None,
+        order_kind: str = "product",
     ) -> dict[str, Any]:
         order_id = f"ord_{uuid.uuid4().hex[:10]}"
         adapter = self._get_adapter(provider, dry_run=dry_run)
         checkout = adapter.create_checkout(order_id, product_name, amount_usd, currency=currency)
         now = utc_now()
+        lead_val = int(lead_id) if lead_id not in (None, "") else None
         with self.db.session() as conn:
             conn.execute(
                 """
                 INSERT INTO orders
                     (order_id, sku, product_name, amount_usd, currency, provider, mode, status,
-                     checkout_url, approval_id, external_id, storefront_slug, paid_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                     checkout_url, approval_id, external_id, storefront_slug, paid_at, lead_id,
+                     order_kind, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
                 """,
                 (
                     order_id,
@@ -383,6 +396,8 @@ class SupplyDropService:
                     approval_id,
                     checkout.get("external_id", ""),
                     storefront_slug,
+                    lead_val,
+                    (order_kind or "product").strip().lower() or "product",
                     now,
                 ),
             )
@@ -416,6 +431,28 @@ class SupplyDropService:
     def list_orders(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.db.session() as conn:
             rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_lead_orders(self, lead_id: int | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        with self.db.session() as conn:
+            if lead_id is None:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM orders
+                    WHERE lead_id IS NOT NULL AND order_kind IN ('deposit', 'service')
+                    ORDER BY created_at DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM orders
+                    WHERE lead_id = ? AND order_kind IN ('deposit', 'service')
+                    ORDER BY created_at DESC LIMIT ?
+                    """,
+                    (int(lead_id), limit),
+                ).fetchall()
             return [dict(r) for r in rows]
 
     def _record_payment_event(self, provider: str, event_id: str, order_id: str, payload: dict[str, Any]) -> bool:
