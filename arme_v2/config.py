@@ -126,6 +126,10 @@ class Settings:
     llm_base_url: str = ""
     llm_timeout_seconds: float = 45.0
 
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_dry_run: bool = True
+
     @property
     def storefronts_dir(self) -> Path:
         return self.data_dir / "storefronts"
@@ -178,6 +182,8 @@ class Settings:
             "llm_configured": self.llm_configured,
             "llm_provider": self.resolved_llm_provider,
             "llm_model": self.resolved_llm_model,
+            "telegram_configured": bool(self.telegram_bot_token and self.telegram_chat_id),
+            "telegram_dry_run": self.telegram_dry_run,
         }
 
     def to_public_dict(self) -> dict[str, Any]:
@@ -251,6 +257,9 @@ def load_settings(env_file: str | None = None) -> Settings:
         llm_model=get("ARME_LLM_MODEL", ""),
         llm_base_url=get("ARME_LLM_BASE_URL", ""),
         llm_timeout_seconds=_parse_timeout(get("ARME_LLM_TIMEOUT_SECONDS", "45")),
+        telegram_bot_token=get("TELEGRAM_BOT_TOKEN", ""),
+        telegram_chat_id=get("TELEGRAM_CHAT_ID", ""),
+        telegram_dry_run=get("ARME_TELEGRAM_DRY_RUN", "true").lower() in ("1", "true", "yes"),
     )
     settings.ensure_dirs()
     return settings

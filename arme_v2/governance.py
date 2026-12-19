@@ -26,6 +26,10 @@ class GovernanceGate:
         self.db = db
         self.settings = settings
         self._executors: dict[str, ExecutorFn] = {}
+        self._approval_hooks: list[Callable[[dict[str, Any]], None]] = []
+
+    def add_approval_hook(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self._approval_hooks.append(fn)
 
     def register_executor(self, action_type: str, fn: ExecutorFn) -> None:
         self._executors[action_type] = fn
@@ -71,7 +75,13 @@ class GovernanceGate:
             "Approval requested",
             extra={"extra_fields": {"approval_id": approval_id, "action_type": action_type, "module": module}},
         )
-        return self.get_approval(approval_id)  # type: ignore[return-value]
+        approval = self.get_approval(approval_id)
+        for hook in self._approval_hooks:
+            try:
+                hook(approval or {})
+            except Exception as exc:
+                log.warning("Approval hook failed", extra={"extra_fields": {"error": str(exc)}})
+        return approval  # type: ignore[return-value]
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
         with self.db.session() as conn:

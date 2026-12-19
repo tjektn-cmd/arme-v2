@@ -20,13 +20,18 @@ from .db import Database
 from .governance import GovernanceGate
 from .logging_utils import configure_logging, get_logger
 from .modules.affiliate import AffiliateLinkError, AffiliateService
+from .modules.catalogs import CatalogService
 from .modules.crew import CrewService
+from .modules.demo_agency import DemoAgencyService
 from .modules.llm import LLMClient
 from .modules.local_sweep import LocalSweepService
 from .modules.niche_builder import NicheBuilderService
 from .modules.outreach import OutreachService, verify_unsubscribe_token
 from .modules.pulse import PulseService
+from .modules.revenue import RevenueService
 from .modules.supply_drop import SupplyDropService, WebhookSignatureError
+from .modules.telegram import TelegramNotifier
+from .modules.toggles import TOGGLEABLE_MODULES, ModuleDisabledError, ModuleToggleService
 
 log = get_logger("arme_v2.main")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -41,14 +46,18 @@ class ProductInput(BaseModel):
     category: str = ""
     description: str = ""
     sku: str | None = None
+    external_url: str = ""
 
 
 class StorefrontBuildRequest(BaseModel):
     niche: str = Field(..., min_length=1, max_length=120)
     title: str = Field(..., min_length=1, max_length=200)
     subtitle: str = ""
-    products: list[ProductInput] = Field(..., min_length=1)
+    products: list[ProductInput] = Field(default_factory=list)
     publish: bool = False
+    catalog_id: int | None = None
+    template: str = "store"
+    slug: str | None = None
 
 
 class OrderCreateRequest(BaseModel):
@@ -161,6 +170,39 @@ class BackupRequest(BaseModel):
     keep: int | None = Field(None, ge=1, le=100)
 
 
+class DemoAgencyRequest(BaseModel):
+    lead_ids: list[int] | None = None
+    dry_run: bool = True
+    max_leads: int = Field(10, ge=1, le=10)
+
+
+class CatalogCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+
+
+class CatalogCsvRequest(BaseModel):
+    csv_text: str = Field(..., min_length=1)
+    replace: bool = False
+
+
+class RevenueEntryRequest(BaseModel):
+    amount_usd: float = Field(..., gt=0)
+    kind: str = "manual"
+    description: str = ""
+    affiliate_slug: str = ""
+    guide_slug: str = ""
+    utm_source: str = ""
+    occurred_at: str = ""
+
+
+class RevenueCsvRequest(BaseModel):
+    csv_text: str = Field(..., min_length=1)
+
+
+class ModuleToggleRequest(BaseModel):
+    enabled: bool
+
+
 def _checkout_result_html(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -184,7 +226,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     niche_builder = NicheBuilderService(db, cfg, supply_drop, gate)
     local_sweep = LocalSweepService(db, cfg)
     outreach = OutreachService(db, cfg, gate)
-    pulse = PulseService(db, cfg, gate)
     affiliate = AffiliateService(db)
     llm_client = LLMClient(cfg, gate)
     llm_hook = llm_client.make_strategist_hook() if cfg.llm_api_key else None
@@ -196,7 +237,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm_provider=cfg.resolved_llm_provider if cfg.llm_api_key else "",
         llm_model=cfg.resolved_llm_model if cfg.llm_api_key else "",
     )
+    catalogs = CatalogService(db)
+    revenue = RevenueService(db)
+    toggles = ModuleToggleService(db)
+    telegram = TelegramNotifier(db, cfg)
+    pulse = PulseService(db, cfg, gate, telegram=telegram, revenue=revenue)
+    demo_agency = DemoAgencyService(
+        db, cfg, local_sweep, niche_builder, outreach, crew, toggles, pulse=pulse
+    )
     affiliate.seed_starter_programs()
+
+    def _on_approval(approval: dict[str, Any]) -> None:
+        telegram.notify(
+            "pending_approval",
+            f"ARME approval pending: {approval.get('summary') or approval.get('id')}",
+        )
+
+    def _on_paid(order: dict[str, Any]) -> None:
+        telegram.notify(
+            "paid_order",
+            f"ARME paid order {order.get('order_id')} for USD {float(order.get('amount_usd') or 0):.2f}",
+        )
+
+    gate.add_approval_hook(_on_approval)
+    supply_drop.add_paid_hook(_on_paid)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -228,6 +292,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.affiliate = affiliate
     app.state.crew = crew
     app.state.llm_client = llm_client
+    app.state.catalogs = catalogs
+    app.state.revenue = revenue
+    app.state.toggles = toggles
+    app.state.telegram = telegram
+    app.state.demo_agency = demo_agency
+
+    def _ensure_module(name: str) -> None:
+        try:
+            toggles.require_enabled(name)
+        except ModuleDisabledError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.middleware("http")
+    async def module_toggle_middleware(request: Request, call_next):
+        path = request.url.path
+        method = request.method.upper()
+        module = None
+        if method == "GET" and path.startswith("/go/"):
+            module = "affiliate"
+        elif method in ("POST", "PATCH", "PUT", "DELETE"):
+            if path.startswith("/api/niche-builder") or path.startswith("/api/catalogs"):
+                module = "niche_builder"
+            elif path.startswith("/api/supply-drop") or path.endswith("/checkout"):
+                module = "supply_drop"
+            elif path.startswith("/api/local-sweep"):
+                module = "local_sweep"
+            elif path.startswith("/api/outreach"):
+                module = "outreach"
+            elif path.startswith("/api/affiliate"):
+                module = "affiliate"
+            elif path.startswith("/api/crew"):
+                module = "crew"
+        if module and module in TOGGLEABLE_MODULES and not toggles.is_enabled(module):
+            return JSONResponse(status_code=409, content={"detail": f"Module '{module}' is disabled"})
+        return await call_next(request)
 
     def _draft_access_allowed(request: Request, slug: str, preview_token: str) -> bool:
         if bearer_token_matches(request, cfg.api_token):
@@ -418,13 +517,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "guardrails": pulse.check_guardrails(persist=False),
             "metrics": pulse.metrics_summary(),
             "modules": {
-                "niche_builder": niche_builder.status(),
-                "supply_drop": supply_drop.status(),
-                "local_sweep": local_sweep.status(),
-                "outreach": outreach.status(),
-                "affiliate": affiliate.status(),
-                "crew": crew.status(),
+                "niche_builder": {**niche_builder.status(), "enabled": toggles.is_enabled("niche_builder")},
+                "supply_drop": {**supply_drop.status(), "enabled": toggles.is_enabled("supply_drop")},
+                "local_sweep": {**local_sweep.status(), "enabled": toggles.is_enabled("local_sweep")},
+                "outreach": {**outreach.status(), "enabled": toggles.is_enabled("outreach")},
+                "affiliate": {**affiliate.status(), "enabled": toggles.is_enabled("affiliate")},
+                "crew": {**crew.status(), "enabled": toggles.is_enabled("crew")},
             },
+            "toggles": toggles.list_toggles(),
         }
 
     @app.get("/api/guardrails", dependencies=[Depends(require_auth)])
@@ -435,13 +535,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/niche-builder/build", dependencies=[Depends(require_auth)])
     def build_storefront(req: StorefrontBuildRequest) -> dict[str, Any]:
         try:
+            products = [p.model_dump() for p in req.products]
+            if req.catalog_id is not None:
+                products = catalogs.products_for_storefront(req.catalog_id)
+            if not products:
+                raise ValueError("Provide products or a catalog_id with at least one item")
             return niche_builder.build_storefront(
                 niche=req.niche,
                 title=req.title,
                 subtitle=req.subtitle,
-                products=[p.model_dump() for p in req.products],
+                products=products,
                 publish=req.publish,
+                slug=req.slug,
+                template=req.template,
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -594,6 +703,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/pipeline/closed-loop", dependencies=[Depends(require_auth)])
     def run_closed_loop(req: ClosedLoopRequest) -> dict[str, Any]:
         """Executes a safe end-to-end dry-run spine cycle and records telemetry in Pulse."""
+        for module_name in ("niche_builder", "supply_drop", "local_sweep", "outreach"):
+            _ensure_module(module_name)
         sf = niche_builder.build_storefront(
             niche=req.niche,
             title=req.title,
@@ -640,6 +751,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/pulse/metrics", dependencies=[Depends(require_auth)])
     def pulse_metrics() -> dict[str, Any]:
         return {"metrics": pulse.metrics_summary(), "guardrails": pulse.check_guardrails(persist=False)}
+
+    @app.get("/api/pulse/morning-brief", dependencies=[Depends(require_auth)])
+    def pulse_morning_brief() -> dict[str, Any]:
+        return pulse.morning_brief(persist=True)
+
+    @app.post("/api/pulse/morning-brief/notify", dependencies=[Depends(require_auth)])
+    def pulse_morning_brief_notify() -> dict[str, Any]:
+        return pulse.notify_morning_brief()
+
+    @app.post("/api/pipeline/demo-agency", dependencies=[Depends(require_auth)])
+    def run_demo_agency(req: DemoAgencyRequest) -> dict[str, Any]:
+        try:
+            return demo_agency.run(lead_ids=req.lead_ids, dry_run=req.dry_run, max_leads=req.max_leads)
+        except ModuleDisabledError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/api/ops/backup", dependencies=[Depends(require_auth)])
     def ops_backup(req: BackupRequest | None = None) -> dict[str, Any]:
@@ -808,6 +936,99 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/crew/cortex", dependencies=[Depends(require_auth)])
     def crew_cortex(role: str | None = None, topic: str | None = None, limit: int = 50) -> dict[str, Any]:
         return {"entries": crew.cortex.recall(role=role, topic=topic, limit=max(1, min(limit, 200)))}
+
+    # --- Catalogs ---
+
+    @app.get("/api/catalogs", dependencies=[Depends(require_auth)])
+    def list_catalogs() -> dict[str, Any]:
+        return {"catalogs": catalogs.list_catalogs()}
+
+    @app.post("/api/catalogs", dependencies=[Depends(require_auth)])
+    def create_catalog(req: CatalogCreateRequest) -> dict[str, Any]:
+        try:
+            return {"catalog": catalogs.create_catalog(req.name)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/catalogs/{catalog_id}", dependencies=[Depends(require_auth)])
+    def get_catalog(catalog_id: int) -> dict[str, Any]:
+        catalog = catalogs.get_catalog(catalog_id)
+        if not catalog:
+            raise HTTPException(status_code=404, detail="Catalog not found")
+        return {"catalog": catalog, "items": catalogs.list_items(catalog_id)}
+
+    async def _read_csv_payload(request: Request) -> tuple[str, bool]:
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "application/json" in content_type:
+            payload = await request.json()
+            return str(payload.get("csv_text") or ""), bool(payload.get("replace") or False)
+        if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            text = str(form.get("csv_text") or "")
+            if upload is not None and hasattr(upload, "read"):
+                raw = await upload.read()
+                text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            replace_raw = str(form.get("replace") or "").lower()
+            return text, replace_raw in ("1", "true", "yes", "on")
+        body = (await request.body()).decode("utf-8")
+        return body, False
+
+    @app.post("/api/catalogs/{catalog_id}/import", dependencies=[Depends(require_auth)])
+    async def import_catalog_csv(catalog_id: int, request: Request) -> dict[str, Any]:
+        text, replace_flag = await _read_csv_payload(request)
+        try:
+            return catalogs.import_csv(catalog_id, text, replace=replace_flag)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # --- Revenue ---
+
+    @app.get("/api/revenue/entries", dependencies=[Depends(require_auth)])
+    def list_revenue() -> dict[str, Any]:
+        return {"entries": revenue.list_entries(), "summary": revenue.summary()}
+
+    @app.post("/api/revenue/entries", dependencies=[Depends(require_auth)])
+    def create_revenue(req: RevenueEntryRequest) -> dict[str, Any]:
+        try:
+            return {"entry": revenue.log_entry(**req.model_dump()), "summary": revenue.summary()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/revenue/import", dependencies=[Depends(require_auth)])
+    async def import_revenue_csv(request: Request) -> dict[str, Any]:
+        text, _replace = await _read_csv_payload(request)
+        try:
+            return revenue.import_csv(text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/revenue/summary", dependencies=[Depends(require_auth)])
+    def revenue_summary() -> dict[str, Any]:
+        return revenue.summary()
+
+    # --- Module toggles ---
+
+    @app.get("/api/modules", dependencies=[Depends(require_auth)])
+    def list_modules() -> dict[str, Any]:
+        return {"modules": toggles.list_toggles()}
+
+    @app.patch("/api/modules/{module}", dependencies=[Depends(require_auth)])
+    def update_module(module: str, req: ModuleToggleRequest) -> dict[str, Any]:
+        try:
+            return {"module": toggles.set_enabled(module, req.enabled)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/telegram/alerts", dependencies=[Depends(require_auth)])
+    def telegram_alerts() -> dict[str, Any]:
+        return {
+            "configured": telegram.configured,
+            "dry_run": cfg.telegram_dry_run,
+            "alerts": telegram.list_alerts(),
+        }
 
     return app
 

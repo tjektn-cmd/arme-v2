@@ -462,7 +462,7 @@ def test_pulse_includes_affiliate_metrics(client, auth_headers):
     assert metrics["affiliate_guides_published"] == 0
     console = client.get("/console")
     assert "Affiliate Clicks" in console.text
-    assert "Paid Revenue" in console.text
+    assert "Verified Revenue" in console.text
 
 
 def test_csv_exports_require_auth_and_include_rows(client, auth_headers):

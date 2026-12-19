@@ -11,40 +11,64 @@
       --warn: #f59e0b; --err: #ef4444;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { max-width: 100%; overflow-x: hidden; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg); color: var(--text); line-height: 1.5; }
     header { background: var(--panel); border-bottom: 1px solid var(--border);
-      padding: 1rem 1.5rem; display: flex; flex-wrap: wrap; justify-content: space-between;
-      align-items: center; gap: 1rem; position: sticky; top: 0; z-index: 20; }
-    .brand { font-size: 1.2rem; font-weight: 800; letter-spacing: -0.02em; }
+      padding: 0.85rem 1rem; display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 0.75rem; position: sticky; top: 0; z-index: 20; }
+    .brand { font-size: 1.1rem; font-weight: 800; letter-spacing: -0.02em; }
     .brand span { color: var(--accent); }
-    .auth-bar { display: flex; gap: 0.5rem; align-items: center; }
-    input[type="password"], input[type="text"] {
+    .auth-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; width: 100%; }
+    input[type="password"], input[type="text"], input[type="number"], input[type="file"], select, textarea {
       background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 0.45rem; padding: 0.45rem 0.7rem; font-size: 0.88rem;
+      border-radius: 0.45rem; padding: 0.55rem 0.7rem; font-size: 0.95rem; width: 100%;
     }
-    button { background: var(--accent); color: #082f49; border: none; border-radius: 0.45rem;
-      padding: 0.48rem 0.9rem; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
+    button { background: var(--accent); color: #082f49; border: none; border-radius: 0.5rem;
+      padding: 0.7rem 0.95rem; font-weight: 700; font-size: 0.92rem; cursor: pointer; min-height: 44px; }
     button.secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
-    button.approve { background: var(--ok); color: #052e16; }
-    button.reject { background: var(--err); color: #fff; }
-    main { max-width: 1240px; margin: 0 auto; padding: 1.5rem; display: grid; gap: 1.25rem; }
-    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 0.75rem; padding: 1.1rem; }
-    .card h2 { font-size: 0.98rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; }
-    .stat-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
-    .stat-val { font-size: 1.65rem; font-weight: 800; margin-top: 0.2rem; }
+    button.approve { background: var(--ok); color: #052e16; flex: 1; }
+    button.reject { background: var(--err); color: #fff; flex: 1; }
+    main { max-width: 1240px; margin: 0 auto; padding: 0.9rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.7rem; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.95rem; min-width: 0; }
+    .card h2 { font-size: 0.98rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    .stat-label { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 1.35rem; font-weight: 800; margin-top: 0.2rem; }
     .pill { font-size: 0.72rem; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: 999px; text-transform: uppercase; }
     .pill.ok { background: rgba(16,185,129,0.18); color: #6ee7b7; }
     .pill.pending { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .pill.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
     .pill.plain { text-transform: none; letter-spacing: 0; }
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border); }
+    th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+    .controls > * { flex: 1 1 140px; }
     .banner { padding: 0.7rem 1rem; border-radius: 0.5rem; font-size: 0.86rem; background: var(--card); border: 1px solid var(--border); }
     .muted { color: var(--muted); font-size: 0.85rem; }
+    .approval-card { background: var(--card); border: 1px solid var(--border); border-radius: 0.7rem; padding: 0.85rem; margin-bottom: 0.7rem; overflow-wrap: anywhere; }
+    .approval-card .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.7rem; }
+    .approval-card .row button { flex: 1 1 140px; }
+    .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+    @media (max-width: 759px) {
+      .approval-card .row { flex-direction: column; }
+      .approval-card .row button { width: 100%; flex: 1 1 auto; }
+      .auth-bar input { width: 100%; }
+    }
+    .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+    @media (min-width: 760px) {
+      header { padding: 1rem 1.5rem; }
+      .auth-bar { width: auto; }
+      .auth-bar input { width: 220px; }
+      main { padding: 1.5rem; gap: 1.25rem; }
+      .stat-val { font-size: 1.65rem; }
+      .brief-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .approval-card .row { flex-wrap: nowrap; }
+      .controls > * { flex: 0 0 auto; }
+      input[type="text"], input[type="number"], select { width: auto; }
+    }
   </style>
 </head>
 <body>
@@ -59,9 +83,28 @@
   <main>
     <div id="statusBanner" class="banner">Enter your ARME_API_TOKEN to load live module telemetry and approval queue.</div>
 
+    <section class="card" id="morningBriefCard">
+      <h2>Morning Brief <span id="briefPill" class="pill pending">today</span></h2>
+      <div class="brief-grid" id="briefGrid">
+        <div><div class="stat-label">Pending approvals</div><div class="stat-val" id="bApprovals">-</div></div>
+        <div><div class="stat-label">New leads</div><div class="stat-val" id="bLeads">-</div></div>
+        <div><div class="stat-label">Recent clicks</div><div class="stat-val" id="bClicks">-</div></div>
+        <div><div class="stat-label">Verified revenue</div><div class="stat-val" id="bRevenue">-</div></div>
+      </div>
+      <p id="briefAlerts" class="muted" style="margin-top:0.75rem;">Watchdog alerts will appear here.</p>
+      <div class="controls" style="margin-top:0.75rem;">
+        <button class="secondary" onclick="pushMorningBrief()">Push Morning Brief</button>
+      </div>
+    </section>
+
+    <section class="card" id="approvalsCard">
+      <h2>Human-in-the-Loop Approval Queue</h2>
+      <div id="approvalsBody"><p class="muted">Not connected.</p></div>
+    </section>
+
     <section class="grid-4" id="kpiGrid">
       <div class="card"><div class="stat-label">Storefronts</div><div class="stat-val" id="mStorefronts">-</div></div>
-      <div class="card"><div class="stat-label">Paid Revenue</div><div class="stat-val" id="mOrders">-</div></div>
+      <div class="card"><div class="stat-label">Verified Revenue</div><div class="stat-val" id="mOrders">-</div></div>
       <div class="card"><div class="stat-label">Leads Captured</div><div class="stat-val" id="mLeads">-</div></div>
       <div class="card"><div class="stat-label">Pending Approvals</div><div class="stat-val" id="mApprovals">-</div></div>
       <div class="card"><div class="stat-label">Affiliate Clicks</div><div class="stat-val" id="mAffClicks">-</div></div>
@@ -75,6 +118,7 @@
       <p id="guardrailInfo" class="muted" style="margin-bottom:0.85rem;">Disk usage and daily spend cap will appear here once connected.</p>
       <div class="controls">
         <button onclick="runClosedLoop()">Run Safe Closed-Loop Dry Run</button>
+        <button onclick="runDemoAgency()">Run Demo Agency Pipeline</button>
         <button class="secondary" onclick="runSweep()">Run Local Sweep</button>
         <button class="secondary" onclick="checkGuardrails()">Record Watchdog Snapshot</button>
         <button class="secondary" onclick="runBackup()">Backup SQLite</button>
@@ -84,19 +128,61 @@
     </section>
 
     <section class="card">
-      <h2>Human-in-the-Loop Approval Queue</h2>
-      <table>
-        <thead><tr><th>ID</th><th>Module</th><th>Action</th><th>Summary</th><th>Est. Cost</th><th>Status</th><th>Decision</th></tr></thead>
-        <tbody id="approvalsBody"><tr><td colspan="7" class="muted">Not connected.</td></tr></tbody>
-      </table>
+      <h2>Module Toggles</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Pause a module without restarting the service. Disabled modules reject action endpoints with HTTP 409.</p>
+      <div id="togglesBody"><p class="muted">Not connected.</p></div>
     </section>
 
+    <section class="card">
+      <h2>Product Catalogs</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Create a catalog, import CSV rows, then build a storefront from that catalog. Marketplace templates link out to external listing URLs.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="catalogName" type="text" placeholder="Catalog name">
+        <button onclick="createCatalog()">Create catalog</button>
+      </div>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <select id="catalogSelect"></select>
+        <input id="catalogCsv" type="file" accept=".csv,text/csv">
+        <button class="secondary" onclick="importCatalogCsv()">Import CSV</button>
+        <button class="secondary" onclick="buildFromCatalog('store')">Build storefront</button>
+        <button class="secondary" onclick="buildFromCatalog('marketplace')">Build marketplace</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Items</th><th>Source</th></tr></thead>
+          <tbody id="catalogsBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Manual &amp; Affiliate Revenue</h2>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="revAmount" type="number" step="0.01" min="0.01" placeholder="Amount USD">
+        <select id="revKind"><option value="manual">manual</option><option value="affiliate_commission">affiliate_commission</option></select>
+        <input id="revSlug" type="text" placeholder="Affiliate slug (optional)">
+        <input id="revGuide" type="text" placeholder="Guide slug (optional)">
+        <input id="revUtm" type="text" placeholder="UTM source (optional)">
+        <input id="revDesc" type="text" placeholder="Description">
+        <button onclick="logRevenue()">Log revenue</button>
+      </div>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="revenueCsv" type="file" accept=".csv,text/csv">
+        <button class="secondary" onclick="importRevenueCsv()">Import revenue CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Kind</th><th>Amount</th><th>Slug</th><th>Guide</th><th>UTM</th><th>When</th></tr></thead>
+          <tbody id="revenueBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="card">
       <h2>Affiliate &amp; Crew <span class="pill pending">SMB &amp; trades software</span> <span class="pill pending plain" id="llmBadge">LLM: template mode (no key set)</span></h2>
       <p class="muted" style="margin-bottom:0.85rem;">Starter programs are drafts. Paste your own affiliate URL for a slug to configure it; links stay <em>unconfigured</em> (and /go/ refuses them) until you do. Guides only go live after Red Team passes and you approve them in the queue above.</p>
       <div class="controls" style="margin-bottom:0.9rem; align-items:center;">
-        <select id="crewTrade" style="background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 0.45rem; padding: 0.45rem 0.7rem;">
+        <select id="crewTrade">
           <option value="hvac">HVAC</option>
           <option value="plumbing">Plumbing</option>
           <option value="barbershop">Barbershop</option>
@@ -109,25 +195,31 @@
       </div>
       <div id="crewResult" class="banner" style="margin-bottom:0.9rem; display:none;"></div>
       <h2 style="font-size:0.9rem;">Programs &amp; Tracked Links</h2>
-      <table>
-        <thead><tr><th>Program</th><th>Category</th><th>Commission</th><th>Slug</th><th>Status</th><th>Clicks</th><th>Your affiliate URL</th></tr></thead>
-        <tbody id="affLinksBody"><tr><td colspan="7" class="muted">Not connected.</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Program</th><th>Category</th><th>Commission</th><th>Slug</th><th>Status</th><th>Clicks</th><th>Earnings</th><th>Your affiliate URL</th></tr></thead>
+          <tbody id="affLinksBody"><tr><td colspan="8" class="muted">Not connected.</td></tr></tbody>
+        </table>
+      </div>
       <h2 style="font-size:0.9rem; margin-top:1rem;">Guides</h2>
-      <table>
-        <thead><tr><th>Slug</th><th>Trade</th><th>Status</th><th>Red Team</th><th>Actions</th></tr></thead>
-        <tbody id="affGuidesBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Slug</th><th>Trade</th><th>Status</th><th>Red Team</th><th>Earnings</th><th>Actions</th></tr></thead>
+          <tbody id="affGuidesBody"><tr><td colspan="6" class="muted">Not connected.</td></tr></tbody>
+        </table>
+      </div>
       <h2 style="font-size:0.9rem; margin-top:1rem;">Cortex Memory (shared crew memory)</h2>
-      <table>
-        <thead><tr><th>#</th><th>Role</th><th>Topic</th><th>Outcome</th><th>Entry</th></tr></thead>
-        <tbody id="cortexBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Role</th><th>Topic</th><th>Outcome</th><th>Entry</th></tr></thead>
+          <tbody id="cortexBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="grid-4">
-      <div class="card">
-        <h2>Recent Orders</h2>
+    <section class="card">
+      <h2>Recent Orders</h2>
+      <div class="table-wrap">
         <table>
           <thead><tr><th>Order</th><th>Product</th><th>Amount</th><th>Mode</th></tr></thead>
           <tbody id="ordersBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
@@ -137,14 +229,16 @@
 
     <section class="card">
       <h2>Leads &amp; Outreach Queue</h2>
-      <p class="muted" style="margin-bottom:0.85rem;">Update email, status, and notes, then queue a dry-run outreach batch from selected leads (cap 10). Suppressed or already-contacted recipients are skipped automatically.</p>
+      <p class="muted" style="margin-bottom:0.85rem;">Update email, status, and notes, then queue a dry-run outreach batch from selected leads (cap 10). Demo Agency uses no-website / needs-upgrade leads and queues preview drafts for approval.</p>
       <div class="controls" style="margin-bottom:0.9rem;">
         <button onclick="queueSelectedLeads()">Queue Outreach from Selected</button>
       </div>
-      <table>
-        <thead><tr><th></th><th>Business</th><th>Email</th><th>Status</th><th>Notes</th><th>Score</th><th>Save</th></tr></thead>
-        <tbody id="leadsBody"><tr><td colspan="7" class="muted">-</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th></th><th>Business</th><th>Email</th><th>Status</th><th>Notes</th><th>Score</th><th>Save</th></tr></thead>
+          <tbody id="leadsBody"><tr><td colspan="7" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
     </section>
 
     <section class="card">
@@ -154,10 +248,12 @@
         <input id="suppressReason" type="text" placeholder="reason (optional)">
         <button class="secondary" onclick="addSuppression()">Add suppression</button>
       </div>
-      <table>
-        <thead><tr><th>Email</th><th>Reason</th><th>Source</th><th></th></tr></thead>
-        <tbody id="suppressBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Email</th><th>Reason</th><th>Source</th><th></th></tr></thead>
+          <tbody id="suppressBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
     </section>
   </main>
 
@@ -169,19 +265,25 @@
     }
     async function api(path, opts) {
       opts = opts || {};
-      var headers = Object.assign({ "Content-Type": "application/json", "Authorization": "Bearer " + getToken() }, opts.headers || {});
+      var headers = Object.assign({ "Authorization": "Bearer " + getToken() }, opts.headers || {});
+      if (!(opts.body instanceof FormData) && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
       var res = await fetch(path, Object.assign({}, opts, { headers: headers }));
       var data = await res.json().catch(function() { return {}; });
       if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
       return data;
     }
     function setBanner(msg) { document.getElementById("statusBanner").textContent = msg; }
+    function esc(v) {
+      return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function(c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
     async function refreshAll() {
       if (!getToken()) { setBanner("Enter your ARME_API_TOKEN to connect."); return; }
       try {
         var ov = await api("/api/overview");
         document.getElementById("mStorefronts").textContent = ov.metrics.storefronts_total + " (" + ov.metrics.storefronts_published + " live)";
-        document.getElementById("mOrders").textContent = "$" + (ov.metrics.paid_revenue_usd || 0).toFixed(2);
+        document.getElementById("mOrders").textContent = "$" + (ov.metrics.verified_revenue_usd || ov.metrics.paid_revenue_usd || 0).toFixed(2);
         document.getElementById("mLeads").textContent = ov.metrics.leads_total;
         document.getElementById("mApprovals").textContent = ov.metrics.pending_approvals;
         document.getElementById("mAffClicks").textContent = ov.metrics.affiliate_clicks_total || 0;
@@ -205,25 +307,52 @@
         pill.textContent = g.status;
         pill.className = "pill " + (g.status === "ok" ? "ok" : "err");
 
-        var ap = await api("/api/approvals");
+        var brief = await api("/api/pulse/morning-brief");
+        document.getElementById("bApprovals").textContent = brief.pending_approvals_count;
+        document.getElementById("bLeads").textContent = brief.new_leads_count;
+        document.getElementById("bClicks").textContent = brief.recent_clicks_count;
+        document.getElementById("bRevenue").textContent = "$" + Number(brief.verified_revenue_usd || 0).toFixed(2);
+        document.getElementById("briefAlerts").textContent = (brief.watchdog_alerts && brief.watchdog_alerts.length)
+          ? ("Watchdog: " + brief.watchdog_alerts.join(" | "))
+          : "No watchdog alerts.";
+
+        var pending = (brief.pending_approvals || []).filter(function(item) { return item.status === "pending"; });
+        var ap = await api("/api/approvals?status=pending");
+        var items = ap.approvals && ap.approvals.length ? ap.approvals : pending;
         var ab = document.getElementById("approvalsBody");
-        ab.innerHTML = "";
-        if (!ap.approvals.length) {
-          ab.innerHTML = '<tr><td colspan="7" class="muted">No approvals recorded yet.</td></tr>';
+        if (!items.length) {
+          ab.innerHTML = '<p class="muted">No pending approvals.</p>';
         } else {
-          ap.approvals.forEach(function(item) {
-            var tr = document.createElement("tr");
-            var actions = item.status === "pending"
-              ? '<button class="approve" onclick="decide(\'' + item.id + '\', \'approve\')">Approve</button> ' +
-                '<button class="reject" onclick="decide(\'' + item.id + '\', \'reject\')">Reject</button>'
-              : '<span class="muted">' + item.status + '</span>';
-            tr.innerHTML = "<td>" + item.id + "</td><td>" + item.module + "</td><td>" + item.action_type +
-              "</td><td>" + item.summary + "</td><td>$" + item.estimated_cost_usd.toFixed(2) +
-              '</td><td><span class="pill ' + (item.status === "pending" ? "pending" : "ok") + '">' + item.status +
-              "</span></td><td>" + actions + "</td>";
-            ab.appendChild(tr);
-          });
+          ab.innerHTML = items.map(function(item) {
+            return '<div class="approval-card"><div><strong>' + esc(item.module) + '</strong> · ' + esc(item.action_type) +
+              '</div><div>' + esc(item.summary) + '</div><div class="muted">' + esc(item.id) + ' · $' +
+              Number(item.estimated_cost_usd || 0).toFixed(2) + '</div><div class="row">' +
+              '<button class="approve" onclick="decide(\'' + item.id + '\', \'approve\')">Approve</button>' +
+              '<button class="reject" onclick="decide(\'' + item.id + '\', \'reject\')">Reject</button></div></div>';
+          }).join("");
         }
+
+        var toggles = ov.toggles || (await api("/api/modules")).modules;
+        document.getElementById("togglesBody").innerHTML = toggles.map(function(t) {
+          return '<div class="toggle-row"><span>' + esc(t.module) + '</span><button class="secondary" data-module="' +
+            esc(t.module) + '" data-enabled="' + (t.enabled ? "0" : "1") + '" onclick="setToggle(this.getAttribute(\'data-module\'), this.getAttribute(\'data-enabled\') === \'1\')">' +
+            (t.enabled ? "Pause" : "Enable") + "</button></div>";
+        }).join("");
+
+        var cats = await api("/api/catalogs");
+        var sel = document.getElementById("catalogSelect");
+        sel.innerHTML = (cats.catalogs || []).map(function(c) {
+          return '<option value="' + esc(c.id) + '">' + esc(c.name) + " (" + esc(c.item_count) + ")</option>";
+        }).join("") || '<option value="">No catalogs</option>';
+        document.getElementById("catalogsBody").innerHTML = (cats.catalogs || []).length ? cats.catalogs.map(function(c) {
+          return "<tr><td>" + esc(c.id) + "</td><td>" + esc(c.name) + "</td><td>" + esc(c.item_count) + "</td><td>" + esc(c.source) + "</td></tr>";
+        }).join("") : '<tr><td colspan="4" class="muted">No catalogs yet.</td></tr>';
+
+        var rev = await api("/api/revenue/entries");
+        document.getElementById("revenueBody").innerHTML = (rev.entries || []).length ? rev.entries.slice(0, 12).map(function(e) {
+          return "<tr><td>" + esc(e.kind) + "</td><td>$" + Number(e.amount_usd).toFixed(2) + "</td><td>" + esc(e.affiliate_slug) +
+            "</td><td>" + esc(e.guide_slug) + "</td><td>" + esc(e.utm_source) + "</td><td>" + esc(e.occurred_at) + "</td></tr>";
+        }).join("") : '<tr><td colspan="6" class="muted">No manual revenue logged yet.</td></tr>';
 
         var ord = await api("/api/supply-drop/orders");
         var ob = document.getElementById("ordersBody");
@@ -235,12 +364,12 @@
         var lb = document.getElementById("leadsBody");
         lb.innerHTML = lds.leads.length ? lds.leads.slice(0, 20).map(function(l) {
           return "<tr><td><input type=\"checkbox\" class=\"leadPick\" value=\"" + esc(l.id) + "\"></td><td>" + esc(l.name) +
-            "</td><td><input type=\"text\" id=\"lead-email-" + esc(l.id) + "\" value=\"" + esc(l.email || "") + "\" style=\"width:160px;\"></td><td>" +
+            "</td><td><input type=\"text\" id=\"lead-email-" + esc(l.id) + "\" value=\"" + esc(l.email || "") + "\"></td><td>" +
             "<select id=\"lead-status-" + esc(l.id) + "\">" +
             ["new","contacted","replied","won","lost"].map(function(s) {
               return "<option value=\"" + s + "\"" + (l.status === s ? " selected" : "") + ">" + s + "</option>";
             }).join("") +
-            "</select></td><td><input type=\"text\" id=\"lead-notes-" + esc(l.id) + "\" value=\"" + esc(l.notes || "") + "\" style=\"width:140px;\"></td><td>" +
+            "</select></td><td><input type=\"text\" id=\"lead-notes-" + esc(l.id) + "\" value=\"" + esc(l.notes || "") + "\"></td><td>" +
             esc(l.score) + "</td><td><button class=\"secondary\" data-id=\"" + esc(l.id) + "\" onclick=\"saveLead(this.getAttribute('data-id'))\">Save</button></td></tr>";
         }).join("") : '<tr><td colspan="7" class="muted">No leads yet.</td></tr>';
 
@@ -252,8 +381,7 @@
         }).join("") : '<tr><td colspan="4" class="muted">No suppressed addresses.</td></tr>';
 
         await refreshAffiliate();
-
-        setBanner("Connected to ARME v2 (" + ov.version + "). All core spine modules healthy.");
+        setBanner("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready.");
       } catch (e) {
         setBanner("Error: " + e.message);
       }
@@ -271,9 +399,16 @@
         refreshAll();
       } catch (e) { setBanner("Pipeline error: " + e.message); }
     }
+    async function runDemoAgency() {
+      try {
+        var r = await api("/api/pipeline/demo-agency", { method: "POST", body: JSON.stringify({ dry_run: true }) });
+        setBanner("Demo Agency queued " + ((r.outreach && r.outreach.queued_count) || 0) + " draft(s) for approval.");
+        refreshAll();
+      } catch (e) { setBanner("Demo Agency error: " + e.message); }
+    }
     async function runSweep() {
       try {
-        var r = await api("/api/local-sweep/run", { method: "POST", body: JSON.stringify({ location: "Las Vegas, NV", keyword: "appliance repair", max_results: 4 }) });
+        var r = await api("/api/local-sweep/run", { method: "POST", body: JSON.stringify({ location: "Las Vegas, NV", keyword: "appliance repair", max_results: 4, targeting_mode: "no_website" }) });
         setBanner("Local Sweep (" + r.source_mode + "): saved " + r.leads_saved + " lead(s).");
         refreshAll();
       } catch (e) { setBanner("Sweep error: " + e.message); }
@@ -285,16 +420,81 @@
         refreshAll();
       } catch (e) { setBanner("Watchdog error: " + e.message); }
     }
-
-    function esc(v) {
-      return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function(c) {
-        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-      });
+    async function pushMorningBrief() {
+      try {
+        var r = await api("/api/pulse/morning-brief/notify", { method: "POST", body: JSON.stringify({}) });
+        setBanner("Morning Brief stored. Telegram: " + ((r.telegram && r.telegram.status) || "noop"));
+        refreshAll();
+      } catch (e) { setBanner("Morning Brief error: " + e.message); }
+    }
+    async function setToggle(module, enabled) {
+      try {
+        await api("/api/modules/" + encodeURIComponent(module), { method: "PATCH", body: JSON.stringify({ enabled: enabled }) });
+        setBanner(module + (enabled ? " enabled." : " paused."));
+        refreshAll();
+      } catch (e) { setBanner("Toggle failed: " + e.message); }
+    }
+    async function createCatalog() {
+      try {
+        await api("/api/catalogs", { method: "POST", body: JSON.stringify({ name: document.getElementById("catalogName").value.trim() }) });
+        setBanner("Catalog created.");
+        refreshAll();
+      } catch (e) { setBanner("Catalog create failed: " + e.message); }
+    }
+    async function importCatalogCsv() {
+      var id = document.getElementById("catalogSelect").value;
+      var file = document.getElementById("catalogCsv").files[0];
+      if (!id || !file) { setBanner("Choose a catalog and CSV file."); return; }
+      var fd = new FormData();
+      fd.append("file", file);
+      try {
+        var r = await api("/api/catalogs/" + encodeURIComponent(id) + "/import", { method: "POST", body: fd });
+        setBanner("Imported " + r.imported + " catalog item(s).");
+        refreshAll();
+      } catch (e) { setBanner("Catalog import failed: " + e.message); }
+    }
+    async function buildFromCatalog(template) {
+      var id = document.getElementById("catalogSelect").value;
+      if (!id) { setBanner("Create or select a catalog first."); return; }
+      try {
+        var r = await api("/api/niche-builder/build", { method: "POST", body: JSON.stringify({
+          niche: template + "-catalog-" + id, title: "Catalog " + id, catalog_id: parseInt(id, 10), template: template, products: []
+        })});
+        setBanner("Built " + template + " storefront " + r.storefront.slug);
+        refreshAll();
+      } catch (e) { setBanner("Storefront build failed: " + e.message); }
+    }
+    async function logRevenue() {
+      try {
+        await api("/api/revenue/entries", { method: "POST", body: JSON.stringify({
+          amount_usd: parseFloat(document.getElementById("revAmount").value),
+          kind: document.getElementById("revKind").value,
+          affiliate_slug: document.getElementById("revSlug").value.trim(),
+          guide_slug: document.getElementById("revGuide").value.trim(),
+          utm_source: document.getElementById("revUtm").value.trim(),
+          description: document.getElementById("revDesc").value.trim()
+        })});
+        setBanner("Revenue logged.");
+        refreshAll();
+      } catch (e) { setBanner("Revenue log failed: " + e.message); }
+    }
+    async function importRevenueCsv() {
+      var file = document.getElementById("revenueCsv").files[0];
+      if (!file) { setBanner("Choose a revenue CSV file."); return; }
+      var fd = new FormData();
+      fd.append("file", file);
+      try {
+        var r = await api("/api/revenue/import", { method: "POST", body: fd });
+        setBanner("Imported " + r.imported + " revenue row(s).");
+        refreshAll();
+      } catch (e) { setBanner("Revenue import failed: " + e.message); }
     }
     async function refreshAffiliate() {
       var progs = (await api("/api/affiliate/programs")).programs;
       var links = (await api("/api/affiliate/links")).links;
       var stats = (await api("/api/affiliate/analytics"));
+      var earnBySlug = {};
+      (stats.links_by_earnings || []).forEach(function(r) { earnBySlug[r.slug] = r.earnings_usd; });
       var byId = {};
       progs.forEach(function(p) { byId[p.id] = p; });
       var configured = links.filter(function(l) { return l.is_configured; }).length;
@@ -305,15 +505,17 @@
         var st = l.is_configured ? '<span class="pill ok">configured</span>' : '<span class="pill pending">unconfigured</span>';
         var signup = p.signup_url ? ' <a href="' + esc(p.signup_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">signup</a>' : "";
         return "<tr><td>" + esc(p.name || l.label) + signup + "</td><td>" + esc(p.category || "") + "</td><td class=\"muted\">" + esc(p.commission_summary || "") +
-          "</td><td>/go/" + esc(l.slug) + "</td><td>" + st + "</td><td>" + esc(l.click_count) + "</td><td>" +
-          '<input type="text" id="affurl-' + esc(l.slug) + '" placeholder="' + (l.is_configured ? esc(l.destination_url) : "https://... your affiliate link") + '" style="width:220px;"> ' +
+          "</td><td>/go/" + esc(l.slug) + "</td><td>" + st + "</td><td>" + esc(l.click_count) + "</td><td>$" + Number(earnBySlug[l.slug] || 0).toFixed(2) + "</td><td>" +
+          '<input type="text" id="affurl-' + esc(l.slug) + '" placeholder="' + (l.is_configured ? esc(l.destination_url) : "https://... your affiliate link") + '"> ' +
           '<button class="secondary" data-slug="' + esc(l.slug) + '" onclick="saveAffUrl(this.getAttribute(\'data-slug\'))">Save</button></td></tr>';
-      }).join("") : '<tr><td colspan="7" class=\"muted\">No affiliate links yet.</td></tr>';
+      }).join("") : '<tr><td colspan="8" class="muted">No affiliate links yet.</td></tr>';
 
+      var guideEarn = {};
+      (stats.guides_by_earnings || []).forEach(function(r) { guideEarn[r.slug] = r.earnings_usd; });
       var guides = (await api("/api/affiliate/guides")).guides;
       var gb = document.getElementById("affGuidesBody");
       gb.innerHTML = guides.length ? guides.map(function(g) {
-        var rt = g.red_team_notes ? (g.red_team_passed ? '<span class="pill ok">pass</span>' : '<span class="pill err">fail</span>') : '<span class=\"muted\">not audited</span>';
+        var rt = g.red_team_notes ? (g.red_team_passed ? '<span class="pill ok">pass</span>' : '<span class="pill err">fail</span>') : '<span class="muted">not audited</span>';
         var acts = '<button class="secondary" data-slug="' + esc(g.slug) + '" onclick="auditGuide(this.getAttribute(\'data-slug\'))">Red Team</button> ';
         if (g.red_team_passed && g.status === "draft") {
           acts += '<button data-slug="' + esc(g.slug) + '" onclick="submitGuide(this.getAttribute(\'data-slug\'))">Submit to Governance</button> ';
@@ -321,14 +523,14 @@
         if (g.status === "published") {
           acts += '<a href="/guides/' + esc(g.slug) + '" target="_blank" rel="noopener" style="color:var(--accent);">view</a>';
         }
-        return "<tr><td>" + esc(g.slug) + "</td><td>" + esc(g.trade_niche) + "</td><td>" + esc(g.status) + "</td><td>" + rt + "</td><td>" + acts + "</td></tr>";
-      }).join("") : '<tr><td colspan="5" class=\"muted\">No guides yet. Run the crew loop to draft one.</td></tr>';
+        return "<tr><td>" + esc(g.slug) + "</td><td>" + esc(g.trade_niche) + "</td><td>" + esc(g.status) + "</td><td>" + rt + "</td><td>$" + Number(guideEarn[g.slug] || 0).toFixed(2) + "</td><td>" + acts + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">No guides yet. Run the crew loop to draft one.</td></tr>';
 
       var cx = (await api("/api/crew/cortex?limit=15")).entries;
       var cb = document.getElementById("cortexBody");
       cb.innerHTML = cx.length ? cx.map(function(e) {
         return "<tr><td>" + esc(e.id) + "</td><td>" + esc(e.role) + "</td><td>" + esc(e.topic) + "</td><td>" + esc(e.outcome) + "</td><td class=\"muted\">" + esc(e.entry) + "</td></tr>";
-      }).join("") : '<tr><td colspan="5" class=\"muted\">Cortex memory is empty.</td></tr>';
+      }).join("") : '<tr><td colspan="5" class="muted">Cortex memory is empty.</td></tr>';
     }
     function showCrewResult(msg) {
       var el = document.getElementById("crewResult");

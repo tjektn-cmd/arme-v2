@@ -197,6 +197,10 @@ class SupplyDropService:
         self.gate = gate
         self.gate.register_executor("live_checkout", self._execute_approved_live_checkout)
         self.gate.register_executor("live_payout", self._execute_approved_payout)
+        self._paid_hooks: list[Any] = []
+
+    def add_paid_hook(self, fn: Any) -> None:
+        self._paid_hooks.append(fn)
 
     def _get_adapter(self, provider: str, dry_run: bool) -> PaymentAdapter:
         if dry_run or provider == "dry_run":
@@ -216,23 +220,35 @@ class SupplyDropService:
         description: str = "",
         storefront_slug: str | None = None,
         sku: str | None = None,
+        external_url: str = "",
     ) -> dict[str, Any]:
         sku_val = sku or f"SKU-{uuid.uuid4().hex[:8].upper()}"
         now = utc_now()
         with self.db.session() as conn:
             conn.execute(
                 """
-                INSERT INTO products (sku, storefront_slug, name, price_usd, supplier, category, description, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO products (sku, storefront_slug, name, price_usd, supplier, category, description, external_url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sku) DO UPDATE SET
                     storefront_slug=excluded.storefront_slug,
                     name=excluded.name,
                     price_usd=excluded.price_usd,
                     supplier=excluded.supplier,
                     category=excluded.category,
-                    description=excluded.description
+                    description=excluded.description,
+                    external_url=excluded.external_url
                 """,
-                (sku_val, storefront_slug, name, round(float(price_usd), 2), supplier, category, description, now),
+                (
+                    sku_val,
+                    storefront_slug,
+                    name,
+                    round(float(price_usd), 2),
+                    supplier,
+                    category,
+                    description,
+                    external_url or "",
+                    now,
+                ),
             )
         return self.get_product(sku_val)  # type: ignore[return-value]
 
@@ -446,6 +462,11 @@ class SupplyDropService:
             "Order marked paid",
             extra={"extra_fields": {"order_id": order_id, "provider": provider, "event_id": event_id}},
         )
+        for hook in self._paid_hooks:
+            try:
+                hook(paid or {})
+            except Exception as exc:
+                log.warning("Paid-order hook failed", extra={"extra_fields": {"error": str(exc)}})
         return {"order": paid, "already_paid": False, "duplicate_event": False}
 
     def handle_nowpayments_ipn(self, payload: dict[str, Any], signature: str) -> dict[str, Any]:

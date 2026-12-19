@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS storefronts (
     html_path TEXT NOT NULL,
     catalog_path TEXT NOT NULL,
     preview_token_hash TEXT NOT NULL DEFAULT '',
+    template TEXT NOT NULL DEFAULT 'store',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS products (
     supplier TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
+    external_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -199,12 +201,73 @@ CREATE TABLE IF NOT EXISTS cortex_memory (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS catalogs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS catalog_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    catalog_id INTEGER NOT NULL,
+    sku TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
+    price_usd REAL NOT NULL DEFAULT 0,
+    supplier TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    external_url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (catalog_id) REFERENCES catalogs(id)
+);
+
+CREATE TABLE IF NOT EXISTS revenue_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    amount_usd REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'usd',
+    description TEXT NOT NULL DEFAULT '',
+    affiliate_slug TEXT NOT NULL DEFAULT '',
+    guide_slug TEXT NOT NULL DEFAULT '',
+    utm_source TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS module_toggles (
+    module TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS morning_briefs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS telegram_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 """
 
 # Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
 _MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "storefronts": [
         ("preview_token_hash", "TEXT NOT NULL DEFAULT ''"),
+        ("template", "TEXT NOT NULL DEFAULT 'store'"),
+    ],
+    "products": [
+        ("external_url", "TEXT NOT NULL DEFAULT ''"),
     ],
     "orders": [
         ("external_id", "TEXT NOT NULL DEFAULT ''"),
@@ -301,6 +364,12 @@ class Database:
         if _table_exists(conn, "orders"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_external_id ON orders(external_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
+
+        if _table_exists(conn, "catalog_items"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_catalog_items_catalog_id ON catalog_items(catalog_id)")
+        if _table_exists(conn, "revenue_entries"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_revenue_affiliate_slug ON revenue_entries(affiliate_slug)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_revenue_guide_slug ON revenue_entries(guide_slug)")
 
     @staticmethod
     def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:

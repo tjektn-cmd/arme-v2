@@ -86,6 +86,7 @@ class OutreachService:
         self.settings = settings
         self.gate = gate
         self.gate.register_executor("live_outreach", self._execute_approved_live_batch)
+        self.gate.register_executor("queued_outreach", self._execute_queued_outreach)
 
     def _unsubscribe_url(self, email: str) -> str:
         base = (self.settings.public_base_url or "").rstrip("/")
@@ -262,6 +263,117 @@ class OutreachService:
             "results": results,
             **skip_summary,
         }
+
+    def queue_governed_drafts(
+        self,
+        messages: list[dict[str, Any]],
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Queue prepared outreach drafts for Governance review. Never sends immediately."""
+        skipped: list[dict[str, str]] = []
+        eligible: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in messages:
+            to_addr = normalize_email(str(item.get("to", "")))
+            if not to_addr:
+                skipped.append({"to": "", "reason": "missing_email"})
+                continue
+            if to_addr in seen:
+                skipped.append({"to": to_addr, "reason": "duplicate_in_batch"})
+                continue
+            seen.add(to_addr)
+            if self.is_suppressed(to_addr):
+                skipped.append({"to": to_addr, "reason": "suppressed"})
+                continue
+            if self.already_contacted(to_addr):
+                skipped.append({"to": to_addr, "reason": "already_contacted"})
+                continue
+            eligible.append({**item, "to": to_addr})
+
+        capped = eligible[:MAX_BATCH_SIZE]
+        truncated = max(0, len(eligible) - MAX_BATCH_SIZE)
+        prepared = []
+        for item in capped:
+            prepared.append(
+                {
+                    "to": item["to"],
+                    "name": str(item.get("name") or item["to"].split("@")[0]),
+                    "subject": str(item.get("subject") or ""),
+                    "body": str(item.get("body") or ""),
+                    "lead_id": item.get("lead_id"),
+                    "preview_url": item.get("preview_url") or "",
+                }
+            )
+
+        if not prepared:
+            return {
+                "status": "skipped",
+                "mode": "dry_run" if dry_run else "live",
+                "queued_count": 0,
+                "capped_at": MAX_BATCH_SIZE,
+                "truncated_count": truncated,
+                "skipped": skipped,
+                "skipped_count": len(skipped),
+                "approval": None,
+            }
+
+        approval = self.gate.request_approval(
+            action_type="queued_outreach",
+            module="outreach",
+            summary=(
+                f"Review {'dry-run' if dry_run else 'LIVE'} outreach drafts for "
+                f"{len(prepared)} recipient(s) (cap {MAX_BATCH_SIZE})"
+            ),
+            payload={"messages": prepared, "dry_run": bool(dry_run)},
+            estimated_cost_usd=0.0,
+        )
+        return {
+            "status": "approval_required",
+            "mode": "dry_run" if dry_run else "live",
+            "queued_count": len(prepared),
+            "capped_at": MAX_BATCH_SIZE,
+            "truncated_count": truncated,
+            "approval": approval,
+            "skipped": skipped,
+            "skipped_count": len(skipped),
+            "drafts": [
+                {"to": m["to"], "subject": m["subject"], "preview_url": m.get("preview_url", "")}
+                for m in prepared
+            ],
+        }
+
+    def _execute_queued_outreach(self, payload: dict[str, Any], approval_id: str) -> dict[str, Any]:
+        dry_run = bool(payload.get("dry_run", True))
+        messages = list(payload.get("messages", []))[:MAX_BATCH_SIZE]
+        if not dry_run:
+            return self._execute_approved_live_batch({"messages": messages}, approval_id)
+
+        results = []
+        for msg in messages:
+            to_addr = normalize_email(msg.get("to", ""))
+            if self.is_suppressed(to_addr):
+                self._log_send(
+                    to_addr,
+                    msg.get("name", ""),
+                    msg.get("subject", ""),
+                    mode="dry_run",
+                    status="skipped_suppressed",
+                    approval_id=approval_id,
+                    error="recipient is on the suppression list",
+                )
+                results.append({"to": to_addr, "sent": False, "error": "suppressed"})
+                continue
+            self._log_send(
+                to_addr,
+                msg.get("name", ""),
+                msg.get("subject", ""),
+                mode="dry_run",
+                status="simulated",
+                approval_id=approval_id,
+            )
+            self._mark_lead_contacted(msg.get("lead_id"))
+            results.append({"to": to_addr, "sent": False, "dry_run": True})
+        return {"processed": len(results), "mode": "dry_run", "results": results}
 
     def send_from_leads(
         self,

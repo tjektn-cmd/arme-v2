@@ -70,6 +70,9 @@ def _slugify(value: str) -> str:
     return slug or "storefront"
 
 
+STOREFRONT_TEMPLATES = ("store", "marketplace")
+
+
 def hash_preview_token(token: str) -> str:
     return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
@@ -95,24 +98,40 @@ class NicheBuilderService:
         products: list[dict[str, Any]],
         subtitle: str = "",
         publish: bool = False,
+        slug: str | None = None,
+        template: str = "store",
     ) -> dict[str, Any]:
         if not products:
             raise ValueError("At least one product is required to build a storefront")
+        template_key = (template or "store").strip().lower()
+        if template_key not in STOREFRONT_TEMPLATES:
+            raise ValueError("template must be 'store' or 'marketplace'")
 
-        slug = _slugify(niche)
+        slug = _slugify(slug or niche)
         site_dir = self.settings.storefronts_dir / slug
         site_dir.mkdir(parents=True, exist_ok=True)
 
         registered: list[dict[str, Any]] = []
         for item in products:
+            price = float(item.get("price_usd") or 0)
+            if price <= 0:
+                price = 0.01
+            external_url = str(item.get("external_url") or "").strip()
+            if template_key == "marketplace":
+                if not external_url:
+                    raise ValueError(f"Marketplace items require an external_url ({item.get('name')})")
+                from .affiliate import validate_destination_url
+
+                external_url = validate_destination_url(external_url)
             prod = self.supply_drop.register_product(
                 name=str(item["name"]),
-                price_usd=float(item["price_usd"]),
+                price_usd=price,
                 supplier=str(item.get("supplier", "")),
-                category=niche,
+                category=str(item.get("category") or niche),
                 description=str(item.get("description", "")),
                 storefront_slug=slug,
                 sku=item.get("sku"),
+                external_url=external_url,
             )
             registered.append(prod)
 
@@ -124,6 +143,17 @@ class NicheBuilderService:
             desc_esc = html.escape(prod["description"] or f"Curated {niche} item.")
             sup_esc = html.escape(prod["supplier"] or "Verified Supplier")
             price_str = f"{float(prod['price_usd']):.2f}"
+            if template_key == "marketplace":
+                href = html.escape(str(prod.get("external_url") or ""), quote=True)
+                action_html = (
+                    f'<a class="btn" href="{href}" target="_blank" rel="noopener noreferrer nofollow">'
+                    "View listing</a>"
+                )
+            else:
+                action_html = f"""<form class="order-form" method="post" action="{checkout_action}">
+      <input type="hidden" name="sku" value="{sku_esc}">
+      <button class="btn" type="submit" data-sku="{sku_esc}">Order</button>
+    </form>"""
             cards_html.append(
                 f"""<article class="card">
   <div>
@@ -134,10 +164,7 @@ class NicheBuilderService:
   </div>
   <div class="footer-row">
     <span class="price">&#36;{price_str}</span>
-    <form class="order-form" method="post" action="{checkout_action}">
-      <input type="hidden" name="sku" value="{sku_esc}">
-      <button class="btn" type="submit" data-sku="{sku_esc}">Order</button>
-    </form>
+    {action_html}
   </div>
 </article>"""
             )
@@ -175,7 +202,14 @@ class NicheBuilderService:
         html_path.write_text(page_html, encoding="utf-8")
         catalog_path.write_text(
             json.dumps(
-                {"slug": slug, "niche": niche, "title": title, "subtitle": subtitle, "products": registered},
+                {
+                    "slug": slug,
+                    "niche": niche,
+                    "title": title,
+                    "subtitle": subtitle,
+                    "template": template_key,
+                    "products": registered,
+                },
                 indent=2,
             ),
             encoding="utf-8",
@@ -188,8 +222,8 @@ class NicheBuilderService:
                 """
                 INSERT INTO storefronts
                     (slug, niche, title, subtitle, product_count, status, html_path, catalog_path,
-                     preview_token_hash, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+                     preview_token_hash, template, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(slug) DO UPDATE SET
                     niche=excluded.niche,
                     title=excluded.title,
@@ -198,6 +232,7 @@ class NicheBuilderService:
                     html_path=excluded.html_path,
                     catalog_path=excluded.catalog_path,
                     preview_token_hash=excluded.preview_token_hash,
+                    template=excluded.template,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -209,6 +244,7 @@ class NicheBuilderService:
                     str(html_path),
                     str(catalog_path),
                     hash_preview_token(preview_token),
+                    template_key,
                     now,
                     now,
                 ),
@@ -304,6 +340,8 @@ class NicheBuilderService:
             raise KeyError("Storefront not found")
         if sf["status"] != "published":
             raise PermissionError("Storefront is not published")
+        if str(sf.get("template") or "store") == "marketplace":
+            raise PermissionError("Marketplace storefronts link out and do not accept checkout")
         product = self.supply_drop.get_product(sku)
         if not product or str(product.get("storefront_slug") or "") != slug:
             raise KeyError(f"Product SKU '{sku}' is not sold on this storefront")

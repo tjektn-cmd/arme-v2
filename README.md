@@ -11,7 +11,8 @@ A lean, single-process, human-governed rebuild of ARME engineered for **AWS** an
   - `outreach`: Honest, compliance-first outreach with hard 10-message batch cap (simulated by default; live SMTP gated), suppression list, unsubscribe footer, and skip of already-contacted recipients.
   - `affiliate`: Tracked affiliate links (`/go/{slug}`) with click logging + analytics, and published comparison guides (`/guides/{slug}`). Starter SMB & trades programs are drafts with `unconfigured` links until you paste your own affiliate URL.
   - `crew`: Lightweight virtual-company crew: shared `cortex_memory`, a Strategist that drafts FTC-disclosed buying guides (LLM when `ARME_LLM_API_KEY` is set, otherwise deterministic templates), a Red Team auditor, and Governance-gated publishing (`publish_affiliate_guide`). LLM calls honor the daily spend cap and never log the API key.
-  - `pulse`: Telemetry, pipeline run history, and disk/spend guardrail watchdog.
+  - `pulse`: Telemetry, pipeline run history, disk/spend guardrail watchdog, Morning Brief, and optional Telegram alerts.
+- `demo_agency`: Operator-triggered pipeline that builds private preview storefronts for `no_website` / `needs_upgrade` leads, Red Team audits the copy, and queues outreach drafts for Governance.
 - **Human-in-the-Loop Governance Gate**: Every money-moving action, live outreach batch, or public publish blocks in SQLite until approved via the Live Console or API.
 - **Zero Hardcoded Secrets**: Env vars + optional AWS SSM Parameter Store / Secrets Manager loader.
 - **Zero External Scanning / Fuzzer Code**: Scout Fuzzer is strictly excluded.
@@ -46,3 +47,11 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 - Leads: `PATCH /api/local-sweep/leads/{id}`, `GET /api/local-sweep/leads.csv`.
 - Outreach: `POST /api/outreach/from-leads`, `GET|POST /api/outreach/suppressions`, `GET /unsubscribe`.
 - Ops: `GET /api/affiliate/clicks.csv`, `POST /api/ops/backup`, `python -m arme_v2.backup`.
+
+## Phase 2 routes
+- Demo Agency: `POST /api/pipeline/demo-agency` (dry-run default; queues outreach drafts with private preview URLs).
+- Catalogs: `GET|POST /api/catalogs`, `GET /api/catalogs/{id}`, `POST /api/catalogs/{id}/import`. Build with `catalog_id` and optional `template=marketplace`.
+- Revenue: `GET|POST /api/revenue/entries`, `POST /api/revenue/import`, `GET /api/revenue/summary`.
+- Modules: `GET /api/modules`, `PATCH /api/modules/{module}` (`outreach`, `local_sweep`, `niche_builder`, `supply_drop`, `affiliate`, `crew`).
+- Morning Brief: `GET /api/pulse/morning-brief`, `POST /api/pulse/morning-brief/notify`.
+- Telegram: set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Unset values no-op. `ARME_TELEGRAM_DRY_RUN` defaults to true.
