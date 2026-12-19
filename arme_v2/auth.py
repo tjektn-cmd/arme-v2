@@ -26,3 +26,14 @@ def require_auth(
             detail="Invalid Bearer token",
         )
     return credentials.credentials
+
+
+def bearer_token_matches(request: Request, expected: str) -> bool:
+    """Return True when the request carries a valid operator Bearer token."""
+    header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    if not header.lower().startswith("bearer "):
+        return False
+    provided = header.split(" ", 1)[1].strip()
+    if not provided or not expected:
+        return False
+    return secrets.compare_digest(provided, expected)

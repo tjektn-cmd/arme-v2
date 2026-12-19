@@ -60,9 +60,13 @@
 
     <section class="grid-4" id="kpiGrid">
       <div class="card"><div class="stat-label">Storefronts</div><div class="stat-val" id="mStorefronts">-</div></div>
-      <div class="card"><div class="stat-label">Orders / Gross Vol</div><div class="stat-val" id="mOrders">-</div></div>
+      <div class="card"><div class="stat-label">Paid Revenue</div><div class="stat-val" id="mOrders">-</div></div>
       <div class="card"><div class="stat-label">Leads Captured</div><div class="stat-val" id="mLeads">-</div></div>
       <div class="card"><div class="stat-label">Pending Approvals</div><div class="stat-val" id="mApprovals">-</div></div>
+      <div class="card"><div class="stat-label">Affiliate Clicks</div><div class="stat-val" id="mAffClicks">-</div></div>
+      <div class="card"><div class="stat-label">Configured Links</div><div class="stat-val" id="mAffLinks">-</div></div>
+      <div class="card"><div class="stat-label">Published Guides</div><div class="stat-val" id="mAffGuides">-</div></div>
+      <div class="card"><div class="stat-label">Dry-run Volume</div><div class="stat-val" id="mDryRun">-</div></div>
     </section>
 
     <section class="card">
@@ -72,6 +76,9 @@
         <button onclick="runClosedLoop()">Run Safe Closed-Loop Dry Run</button>
         <button class="secondary" onclick="runSweep()">Run Local Sweep</button>
         <button class="secondary" onclick="checkGuardrails()">Record Watchdog Snapshot</button>
+        <button class="secondary" onclick="runBackup()">Backup SQLite</button>
+        <button class="secondary" onclick="downloadCsv('/api/local-sweep/leads.csv', 'leads.csv')">Export Leads CSV</button>
+        <button class="secondary" onclick="downloadCsv('/api/affiliate/clicks.csv', 'affiliate-clicks.csv')">Export Clicks CSV</button>
       </div>
     </section>
 
@@ -125,13 +132,31 @@
           <tbody id="ordersBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
         </table>
       </div>
-      <div class="card">
-        <h2>Recent Leads</h2>
-        <table>
-          <thead><tr><th>Business</th><th>Score</th><th>Mode</th></tr></thead>
-          <tbody id="leadsBody"><tr><td colspan="3" class="muted">-</td></tr></tbody>
-        </table>
+    </section>
+
+    <section class="card">
+      <h2>Leads &amp; Outreach Queue</h2>
+      <p class="muted" style="margin-bottom:0.85rem;">Update email, status, and notes, then queue a dry-run outreach batch from selected leads (cap 10). Suppressed or already-contacted recipients are skipped automatically.</p>
+      <div class="controls" style="margin-bottom:0.9rem;">
+        <button onclick="queueSelectedLeads()">Queue Outreach from Selected</button>
       </div>
+      <table>
+        <thead><tr><th></th><th>Business</th><th>Email</th><th>Status</th><th>Notes</th><th>Score</th><th>Save</th></tr></thead>
+        <tbody id="leadsBody"><tr><td colspan="7" class="muted">-</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Outreach Suppression List</h2>
+      <div class="controls" style="margin-bottom:0.9rem;">
+        <input id="suppressEmail" type="text" placeholder="email to suppress">
+        <input id="suppressReason" type="text" placeholder="reason (optional)">
+        <button class="secondary" onclick="addSuppression()">Add suppression</button>
+      </div>
+      <table>
+        <thead><tr><th>Email</th><th>Reason</th><th>Source</th><th></th></tr></thead>
+        <tbody id="suppressBody"><tr><td colspan="4" class="muted">-</td></tr></tbody>
+      </table>
     </section>
   </main>
 
@@ -155,9 +180,13 @@
       try {
         var ov = await api("/api/overview");
         document.getElementById("mStorefronts").textContent = ov.metrics.storefronts_total + " (" + ov.metrics.storefronts_published + " live)";
-        document.getElementById("mOrders").textContent = ov.metrics.orders_total + " / $" + ov.metrics.gross_order_volume_usd.toFixed(2);
+        document.getElementById("mOrders").textContent = "$" + (ov.metrics.paid_revenue_usd || 0).toFixed(2);
         document.getElementById("mLeads").textContent = ov.metrics.leads_total;
         document.getElementById("mApprovals").textContent = ov.metrics.pending_approvals;
+        document.getElementById("mAffClicks").textContent = ov.metrics.affiliate_clicks_total || 0;
+        document.getElementById("mAffLinks").textContent = ov.metrics.affiliate_links_configured || 0;
+        document.getElementById("mAffGuides").textContent = ov.metrics.affiliate_guides_published || 0;
+        document.getElementById("mDryRun").textContent = "$" + (ov.metrics.dry_run_order_volume_usd || 0).toFixed(2);
         var g = ov.guardrails;
         document.getElementById("guardrailInfo").textContent =
           "Disk: " + g.disk_percent + "% used (" + g.disk_free_gb + " GB free, cap " + g.disk_max_percent + "%) | Daily Spend: $" +
@@ -194,9 +223,23 @@
 
         var lds = await api("/api/local-sweep/leads");
         var lb = document.getElementById("leadsBody");
-        lb.innerHTML = lds.leads.length ? lds.leads.slice(0, 8).map(function(l) {
-          return "<tr><td>" + l.name + "</td><td>" + l.score + "</td><td>" + l.source_mode + "</td></tr>";
-        }).join("") : '<tr><td colspan="3" class="muted">No leads yet.</td></tr>';
+        lb.innerHTML = lds.leads.length ? lds.leads.slice(0, 20).map(function(l) {
+          return "<tr><td><input type=\"checkbox\" class=\"leadPick\" value=\"" + esc(l.id) + "\"></td><td>" + esc(l.name) +
+            "</td><td><input type=\"text\" id=\"lead-email-" + esc(l.id) + "\" value=\"" + esc(l.email || "") + "\" style=\"width:160px;\"></td><td>" +
+            "<select id=\"lead-status-" + esc(l.id) + "\">" +
+            ["new","contacted","replied","won","lost"].map(function(s) {
+              return "<option value=\"" + s + "\"" + (l.status === s ? " selected" : "") + ">" + s + "</option>";
+            }).join("") +
+            "</select></td><td><input type=\"text\" id=\"lead-notes-" + esc(l.id) + "\" value=\"" + esc(l.notes || "") + "\" style=\"width:140px;\"></td><td>" +
+            esc(l.score) + "</td><td><button class=\"secondary\" data-id=\"" + esc(l.id) + "\" onclick=\"saveLead(this.getAttribute('data-id'))\">Save</button></td></tr>";
+        }).join("") : '<tr><td colspan="7" class="muted">No leads yet.</td></tr>';
+
+        var sup = await api("/api/outreach/suppressions");
+        var sb = document.getElementById("suppressBody");
+        sb.innerHTML = sup.suppressions.length ? sup.suppressions.map(function(s) {
+          return "<tr><td>" + esc(s.email) + "</td><td>" + esc(s.reason) + "</td><td>" + esc(s.source) +
+            "</td><td><button class=\"secondary\" data-email=\"" + esc(s.email) + "\" onclick=\"removeSuppression(this.getAttribute('data-email'))\">Remove</button></td></tr>";
+        }).join("") : '<tr><td colspan="4" class="muted">No suppressed addresses.</td></tr>';
 
         await refreshAffiliate();
 
@@ -320,6 +363,62 @@
         setBanner("Starter catalog: " + r.created_programs + " new program(s), " + r.created_links + " new link(s).");
         refreshAll();
       } catch (e) { setBanner("Seed error: " + e.message); }
+    }
+    async function saveLead(id) {
+      try {
+        await api("/api/local-sweep/leads/" + encodeURIComponent(id), {
+          method: "PATCH",
+          body: JSON.stringify({
+            email: document.getElementById("lead-email-" + id).value.trim(),
+            status: document.getElementById("lead-status-" + id).value,
+            notes: document.getElementById("lead-notes-" + id).value
+          })
+        });
+        setBanner("Lead " + id + " updated.");
+        refreshAll();
+      } catch (e) { setBanner("Lead update failed: " + e.message); }
+    }
+    async function queueSelectedLeads() {
+      var ids = Array.prototype.map.call(document.querySelectorAll(".leadPick:checked"), function(el) { return parseInt(el.value, 10); });
+      if (!ids.length) { setBanner("Select at least one lead to queue outreach."); return; }
+      try {
+        var r = await api("/api/outreach/from-leads", { method: "POST", body: JSON.stringify({ lead_ids: ids, dry_run: true }) });
+        setBanner("Outreach queued (dry-run): processed " + (r.processed || r.queued_count || 0) + ", skipped " + ((r.skipped_count || 0) + (r.leads_skipped_count || 0)) + ".");
+        refreshAll();
+      } catch (e) { setBanner("Outreach queue failed: " + e.message); }
+    }
+    async function addSuppression() {
+      var email = document.getElementById("suppressEmail").value.trim();
+      var reason = document.getElementById("suppressReason").value.trim();
+      try {
+        await api("/api/outreach/suppressions", { method: "POST", body: JSON.stringify({ email: email, reason: reason }) });
+        setBanner("Suppressed " + email);
+        refreshAll();
+      } catch (e) { setBanner("Suppression failed: " + e.message); }
+    }
+    async function removeSuppression(email) {
+      try {
+        await api("/api/outreach/suppressions/" + encodeURIComponent(email), { method: "DELETE" });
+        setBanner("Removed suppression for " + email);
+        refreshAll();
+      } catch (e) { setBanner("Remove failed: " + e.message); }
+    }
+    async function runBackup() {
+      try {
+        var r = await api("/api/ops/backup", { method: "POST", body: JSON.stringify({}) });
+        setBanner("Backup created: " + r.backup_name);
+      } catch (e) { setBanner("Backup failed: " + e.message); }
+    }
+    async function downloadCsv(path, filename) {
+      try {
+        var res = await fetch(path, { headers: { "Authorization": "Bearer " + getToken() } });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        var blob = await res.blob();
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = filename; a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) { setBanner("CSV export failed: " + e.message); }
     }
     if (getToken()) { refreshAll(); }
   </script>

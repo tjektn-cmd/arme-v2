@@ -6,9 +6,9 @@ A lean, single-process, human-governed rebuild of ARME engineered for **AWS** an
 - **1 Modular FastAPI + SQLite (WAL) Service** instead of 60 crash-looping containers.
 - **Closed-Loop Revenue Spine**:
   - `niche_builder`: Static storefront + product catalog generator (draft by default; public publish gated).
-  - `supply_drop`: Order & checkout service with pluggable NOWPayments & Stripe adapters (dry-run default; live checkout & payouts gated).
-  - `local_sweep`: Real Google Places lead discovery with explicit `mock` mode when no API key is set (zero deceptive stubs).
-  - `outreach`: Honest, compliance-first outreach with hard 10-message batch cap (simulated by default; live SMTP gated).
+  - `supply_drop`: Order & checkout service with pluggable NOWPayments & Stripe adapters (dry-run default; live checkout & payouts gated). Signed webhooks mark verified payments as `paid` and track paid revenue separately from dry-run volume.
+  - `local_sweep`: Real Google Places lead discovery with explicit `mock` mode when no API key is set (zero deceptive stubs). Re-running a sweep deduplicates on normalized business name + address.
+  - `outreach`: Honest, compliance-first outreach with hard 10-message batch cap (simulated by default; live SMTP gated), suppression list, unsubscribe footer, and skip of already-contacted recipients.
   - `affiliate`: Tracked affiliate links (`/go/{slug}`) with click logging + analytics, and published comparison guides (`/guides/{slug}`). Starter SMB & trades programs are drafts with `unconfigured` links until you paste your own affiliate URL.
   - `crew`: Lightweight virtual-company crew: shared `cortex_memory`, a deterministic Strategist that drafts FTC-disclosed buying guides, a Red Team auditor, and Governance-gated publishing (`publish_affiliate_guide`).
   - `pulse`: Telemetry, pipeline run history, and disk/spend guardrail watchdog.
@@ -35,3 +35,11 @@ See `deploy/aws-cloudshell/README.md`.
 - `POST /api/crew/strategist/generate`, `POST /api/crew/red-team/{slug}`, `POST /api/crew/guides/{slug}/submit`, `POST /api/crew/run`, `GET /api/crew/cortex`
 
 Verified program list: `docs/affiliate-programs-smb-trades.md`.
+
+## Foundation routes
+- Public published storefronts: `GET /storefronts/{slug}/index.html`. Drafts require a Bearer token or `?preview_token=`.
+- Public checkout (published storefronts only, dry-run default): `POST /storefronts/{slug}/checkout` and `POST /api/storefronts/{slug}/checkout`.
+- Payment webhooks: `POST /api/webhooks/nowpayments` (HMAC-SHA512 IPN) and `POST /api/webhooks/stripe` (Stripe-Signature).
+- Leads: `PATCH /api/local-sweep/leads/{id}`, `GET /api/local-sweep/leads.csv`.
+- Outreach: `POST /api/outreach/from-leads`, `GET|POST /api/outreach/suppressions`, `GET /unsubscribe`.
+- Ops: `GET /api/affiliate/clicks.csv`, `POST /api/ops/backup`, `python -m arme_v2.backup`.

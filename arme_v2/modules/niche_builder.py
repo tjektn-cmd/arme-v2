@@ -5,13 +5,17 @@ Upgraded from OG ARME's claude-niche_builder.py and claude-ebay_store.py:
 - Writes both index.html and catalog.json into data/storefronts/<slug>/
 - Registers every product in Supply Drop automatically
 - Storefronts start as 'draft'; publishing publicly requires GovernanceGate approval
+- Draft HTML is private: operators need a Bearer token or a preview token
+- Order buttons POST to a public checkout route that only accepts published storefronts
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -54,14 +58,20 @@ header { background: rgba(11, 17, 32, 0.92); backdrop-filter: blur(8px);
   border-top: 1px solid var(--border); padding-top: 0.9rem; }
 .price { font-size: 1.35rem; font-weight: 700; }
 .btn { background: var(--accent-strong); color: #fff; text-decoration: none;
-  padding: 0.5rem 1rem; border-radius: 0.5rem; font-weight: 600; font-size: 0.88rem; }
+  padding: 0.5rem 1rem; border-radius: 0.5rem; font-weight: 600; font-size: 0.88rem;
+  border: none; cursor: pointer; }
 .btn:hover { background: var(--accent); color: #082f49; }
+.order-form { margin: 0; }
 """
 
 
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return slug or "storefront"
+
+
+def hash_preview_token(token: str) -> str:
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
 
 
 class NicheBuilderService:
@@ -107,6 +117,7 @@ class NicheBuilderService:
             registered.append(prod)
 
         cards_html = []
+        checkout_action = html.escape(f"/storefronts/{slug}/checkout")
         for prod in registered:
             sku_esc = html.escape(prod["sku"])
             name_esc = html.escape(prod["name"])
@@ -123,7 +134,10 @@ class NicheBuilderService:
   </div>
   <div class="footer-row">
     <span class="price">&#36;{price_str}</span>
-    <a class="btn" href="/api/supply-drop/orders" data-sku="{sku_esc}">Order</a>
+    <form class="order-form" method="post" action="{checkout_action}">
+      <input type="hidden" name="sku" value="{sku_esc}">
+      <button class="btn" type="submit" data-sku="{sku_esc}">Order</button>
+    </form>
   </div>
 </article>"""
             )
@@ -168,12 +182,14 @@ class NicheBuilderService:
         )
 
         now = utc_now()
+        preview_token = self._ensure_preview_token(slug)
         with self.db.session() as conn:
             conn.execute(
                 """
                 INSERT INTO storefronts
-                    (slug, niche, title, subtitle, product_count, status, html_path, catalog_path, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)
+                    (slug, niche, title, subtitle, product_count, status, html_path, catalog_path,
+                     preview_token_hash, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
                 ON CONFLICT(slug) DO UPDATE SET
                     niche=excluded.niche,
                     title=excluded.title,
@@ -181,16 +197,29 @@ class NicheBuilderService:
                     product_count=excluded.product_count,
                     html_path=excluded.html_path,
                     catalog_path=excluded.catalog_path,
+                    preview_token_hash=excluded.preview_token_hash,
                     updated_at=excluded.updated_at
                 """,
-                (slug, niche, title, subtitle, len(registered), str(html_path), str(catalog_path), now, now),
+                (
+                    slug,
+                    niche,
+                    title,
+                    subtitle,
+                    len(registered),
+                    str(html_path),
+                    str(catalog_path),
+                    hash_preview_token(preview_token),
+                    now,
+                    now,
+                ),
             )
 
         storefront = self.get_storefront(slug)
         result: dict[str, Any] = {
             "storefront": storefront,
             "products": registered,
-            "preview_url": f"/storefronts/{slug}/index.html",
+            "preview_url": f"/storefronts/{slug}/index.html?preview_token={preview_token}",
+            "preview_token": preview_token,
         }
 
         if publish:
@@ -215,15 +244,52 @@ class NicheBuilderService:
         log.info("Storefront published", extra={"extra_fields": {"slug": slug, "approval_id": approval_id}})
         return {"slug": slug, "status": "published", "preview_url": f"/storefronts/{slug}/index.html"}
 
+    def _ensure_preview_token(self, slug: str) -> str:
+        """Mint a preview token for this build. Rebuilds rotate the token."""
+        return secrets.token_urlsafe(24)
+
+    def rotate_preview_token(self, slug: str) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.db.session() as conn:
+            conn.execute(
+                "UPDATE storefronts SET preview_token_hash = ?, updated_at = ? WHERE slug = ?",
+                (hash_preview_token(token), utc_now(), slug),
+            )
+        return token
+
+    def preview_token_matches(self, slug: str, token: str) -> bool:
+        if not token:
+            return False
+        with self.db.session() as conn:
+            row = conn.execute(
+                "SELECT preview_token_hash FROM storefronts WHERE slug = ?",
+                (slug,),
+            ).fetchone()
+        if not row:
+            return False
+        stored = str(row["preview_token_hash"] or "")
+        if not stored:
+            return False
+        return secrets.compare_digest(stored, hash_preview_token(token))
+
     def get_storefront(self, slug: str) -> dict[str, Any] | None:
         with self.db.session() as conn:
             row = conn.execute("SELECT * FROM storefronts WHERE slug = ?", (slug,)).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            data = dict(row)
+            data.pop("preview_token_hash", None)
+            return data
 
     def list_storefronts(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.db.session() as conn:
             rows = conn.execute("SELECT * FROM storefronts ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                data = dict(r)
+                data.pop("preview_token_hash", None)
+                out.append(data)
+            return out
 
     def read_storefront_html(self, slug: str) -> str | None:
         sf = self.get_storefront(slug)
@@ -231,6 +297,17 @@ class NicheBuilderService:
             return None
         path = Path(sf["html_path"])
         return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def public_checkout_allowed(self, slug: str, sku: str) -> dict[str, Any]:
+        sf = self.get_storefront(slug)
+        if not sf:
+            raise KeyError("Storefront not found")
+        if sf["status"] != "published":
+            raise PermissionError("Storefront is not published")
+        product = self.supply_drop.get_product(sku)
+        if not product or str(product.get("storefront_slug") or "") != slug:
+            raise KeyError(f"Product SKU '{sku}' is not sold on this storefront")
+        return product
 
     def status(self) -> dict[str, Any]:
         with self.db.session() as conn:
