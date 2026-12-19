@@ -1,0 +1,19 @@
+services:
+  arme-v2:
+    build: .
+    container_name: arme-v2
+    restart: unless-stopped
+    ports:
+      - "${ARME_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      - ARME_DATA_DIR=/app/data
+      - ARME_DB_PATH=/app/data/arme_v2.db
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

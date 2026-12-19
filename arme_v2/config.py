@@ -1,0 +1,176 @@
+"""Environment and optional AWS SSM / Secrets Manager configuration loader."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+from .logging_utils import get_logger
+
+log = get_logger("arme_v2.config")
+
+
+def _load_aws_secrets(region: str, ssm_prefix: str, secret_name: str) -> dict[str, str]:
+    """Optionally load secrets from AWS SSM Parameter Store or Secrets Manager.
+
+    Gracefully returns {} if boto3 is not installed or no AWS source is configured.
+    """
+    if not ssm_prefix and not secret_name:
+        return {}
+    try:
+        import boto3  # type: ignore
+    except ImportError:
+        log.warning("boto3 not installed; skipping AWS secret loader")
+        return {}
+
+    loaded: dict[str, str] = {}
+    if ssm_prefix:
+        try:
+            ssm = boto3.client("ssm", region_name=region)
+            paginator = ssm.get_paginator("get_parameters_by_path")
+            for page in paginator.paginate(Path=ssm_prefix, Recursive=True, WithDecryption=True):
+                for param in page.get("Parameters", []):
+                    key = param["Name"].rstrip("/").split("/")[-1].upper()
+                    loaded[key] = param["Value"]
+            log.info("Loaded parameters from AWS SSM", extra={"extra_fields": {"count": len(loaded)}})
+        except Exception as exc:
+            log.warning("AWS SSM load failed; falling back to env vars", extra={"extra_fields": {"error": str(exc)}})
+
+    if secret_name:
+        try:
+            sm = boto3.client("secretsmanager", region_name=region)
+            resp = sm.get_secret_value(SecretId=secret_name)
+            secret_str = resp.get("SecretString", "")
+            if secret_str:
+                parsed: dict[str, Any] = json.loads(secret_str)
+                for k, v in parsed.items():
+                    if isinstance(v, (str, int, float)):
+                        loaded[k.upper()] = str(v)
+            log.info("Loaded secret bundle from AWS Secrets Manager")
+        except Exception as exc:
+            log.warning(
+                "AWS Secrets Manager load failed; falling back to env vars",
+                extra={"extra_fields": {"error": str(exc)}},
+            )
+    return loaded
+
+
+@dataclass
+class Settings:
+    host: str = "0.0.0.0"
+    port: int = 8080
+    data_dir: Path = field(default_factory=lambda: Path("./data"))
+    db_path: Path = field(default_factory=lambda: Path("./data/arme_v2.db"))
+    log_level: str = "INFO"
+
+    api_token: str = ""
+    token_auto_generated: bool = False
+
+    disk_max_percent: float = 85.0
+    daily_spend_cap_usd: float = 25.0
+    watchdog_interval_seconds: int = 300
+    enable_scheduler: bool = True
+
+    aws_region: str = "us-west-2"
+    aws_ssm_prefix: str = ""
+    aws_secret_name: str = ""
+
+    payment_provider: str = "dry_run"
+    nowpayments_api_key: str = ""
+    stripe_secret_key: str = ""
+
+    google_places_api_key: str = ""
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = ""
+
+    @property
+    def storefronts_dir(self) -> Path:
+        return self.data_dir / "storefronts"
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.storefronts_dir.mkdir(parents=True, exist_ok=True)
+
+    def public_summary(self) -> dict[str, Any]:
+        """Safe configuration view with zero raw secret values."""
+        return {
+            "host": self.host,
+            "port": self.port,
+            "data_dir": str(self.data_dir),
+            "db_path": str(self.db_path),
+            "aws_region": self.aws_region,
+            "aws_ssm_enabled": bool(self.aws_ssm_prefix),
+            "aws_secrets_manager_enabled": bool(self.aws_secret_name),
+            "token_auto_generated": self.token_auto_generated,
+            "disk_max_percent": self.disk_max_percent,
+            "daily_spend_cap_usd": self.daily_spend_cap_usd,
+            "payment_provider": self.payment_provider,
+            "nowpayments_configured": bool(self.nowpayments_api_key),
+            "stripe_configured": bool(self.stripe_secret_key),
+            "google_places_configured": bool(self.google_places_api_key),
+            "smtp_configured": bool(self.smtp_host and self.smtp_user and self.smtp_pass),
+        }
+
+
+def load_settings(env_file: str | None = None) -> Settings:
+    load_dotenv(dotenv_path=env_file, override=False)
+
+    aws_region = os.getenv("ARME_AWS_REGION", "us-west-2")
+    aws_ssm_prefix = os.getenv("ARME_AWS_SSM_PREFIX", "")
+    aws_secret_name = os.getenv("ARME_AWS_SECRET_NAME", "")
+    aws_values = _load_aws_secrets(aws_region, aws_ssm_prefix, aws_secret_name)
+
+    def get(key: str, default: str = "") -> str:
+        val = os.getenv(key)
+        if val is not None and val != "":
+            return val
+        return aws_values.get(key, default)
+
+    data_dir = Path(get("ARME_DATA_DIR", "./data")).resolve()
+    db_path_raw = get("ARME_DB_PATH", "")
+    db_path = Path(db_path_raw).resolve() if db_path_raw else (data_dir / "arme_v2.db")
+
+    api_token = get("ARME_API_TOKEN", "")
+    auto_gen = False
+    if not api_token:
+        api_token = secrets.token_urlsafe(32)
+        auto_gen = True
+
+    settings = Settings(
+        host=get("ARME_HOST", "0.0.0.0"),
+        port=int(get("ARME_PORT", "8080")),
+        data_dir=data_dir,
+        db_path=db_path,
+        log_level=get("ARME_LOG_LEVEL", "INFO"),
+        api_token=api_token,
+        token_auto_generated=auto_gen,
+        disk_max_percent=float(get("ARME_DISK_MAX_PERCENT", "85")),
+        daily_spend_cap_usd=float(get("ARME_DAILY_SPEND_CAP_USD", "25.0")),
+        watchdog_interval_seconds=int(get("ARME_WATCHDOG_INTERVAL_SECONDS", "300")),
+        enable_scheduler=get("ARME_ENABLE_SCHEDULER", "true").lower() in ("1", "true", "yes"),
+        aws_region=aws_region,
+        aws_ssm_prefix=aws_ssm_prefix,
+        aws_secret_name=aws_secret_name,
+        payment_provider=get("ARME_PAYMENT_PROVIDER", "dry_run").lower(),
+        nowpayments_api_key=get("NOWPAYMENTS_API_KEY", ""),
+        stripe_secret_key=get("STRIPE_SECRET_KEY", ""),
+        google_places_api_key=get("GOOGLE_PLACES_API_KEY", ""),
+        smtp_host=get("SMTP_HOST", ""),
+        smtp_port=int(get("SMTP_PORT", "587")),
+        smtp_user=get("SMTP_USER", ""),
+        smtp_pass=get("SMTP_PASS", ""),
+        smtp_from=get("SMTP_FROM", get("SMTP_USER", "")),
+    )
+    settings.ensure_dirs()
+    return settings
