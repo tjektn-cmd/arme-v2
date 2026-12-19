@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ CREATE TABLE IF NOT EXISTS storefronts (
     status TEXT NOT NULL DEFAULT 'draft',
     html_path TEXT NOT NULL,
     catalog_path TEXT NOT NULL,
+    preview_token_hash TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -44,6 +46,9 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT NOT NULL,
     checkout_url TEXT NOT NULL DEFAULT '',
     approval_id TEXT,
+    external_id TEXT NOT NULL DEFAULT '',
+    storefront_slug TEXT NOT NULL DEFAULT '',
+    paid_at TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -53,12 +58,16 @@ CREATE TABLE IF NOT EXISTS leads (
     address TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     website TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
     has_website INTEGER NOT NULL DEFAULT 0,
     score TEXT NOT NULL DEFAULT 'Medium',
     targeting_mode TEXT NOT NULL DEFAULT 'all',
     source_mode TEXT NOT NULL DEFAULT 'mock',
     location TEXT NOT NULL DEFAULT '',
     keyword TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    notes TEXT NOT NULL DEFAULT '',
+    dedupe_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -72,6 +81,23 @@ CREATE TABLE IF NOT EXISTS outreach_logs (
     approval_id TEXT,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outreach_suppressions (
+    email TEXT PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'operator',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    order_id TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE(provider, event_id)
 );
 
 CREATE TABLE IF NOT EXISTS approvals (
@@ -175,9 +201,50 @@ CREATE TABLE IF NOT EXISTS cortex_memory (
 
 """
 
+# Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
+_MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "storefronts": [
+        ("preview_token_hash", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "orders": [
+        ("external_id", "TEXT NOT NULL DEFAULT ''"),
+        ("storefront_slug", "TEXT NOT NULL DEFAULT ''"),
+        ("paid_at", "TEXT"),
+    ],
+    "leads": [
+        ("email", "TEXT NOT NULL DEFAULT ''"),
+        ("status", "TEXT NOT NULL DEFAULT 'new'"),
+        ("notes", "TEXT NOT NULL DEFAULT ''"),
+        ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+    ],
+}
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_lead_key(name: str, address: str) -> str:
+    """Stable dedupe key from business name + address (case/punctuation insensitive)."""
+
+    def _norm(value: str) -> str:
+        cleaned = re.sub(r"[^a-z0-9]+", " ", (value or "").lower())
+        return " ".join(cleaned.split())
+
+    return f"{_norm(name)}|{_norm(address)}"
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {str(r[1]) for r in rows}
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table,),
+    ).fetchone()
+    return row is not None
 
 
 class Database:
@@ -212,8 +279,62 @@ class Database:
     def init_schema(self) -> None:
         with self.session() as conn:
             conn.executescript(SCHEMA_SQL)
+            self._migrate(conn)
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """Add new columns/indexes to existing databases without dropping data."""
+        for table, columns in _MIGRATION_COLUMNS.items():
+            if not _table_exists(conn, table):
+                continue
+            existing = _table_columns(conn, table)
+            for name, decl in columns:
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+        if _table_exists(conn, "leads"):
+            self._backfill_lead_dedupe_keys(conn)
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_dedupe_key ON leads(dedupe_key) "
+                "WHERE dedupe_key != ''"
+            )
+
+        if _table_exists(conn, "orders"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_external_id ON orders(external_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
+
+    @staticmethod
+    def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:
+        rows = conn.execute("SELECT id, name, address, dedupe_key FROM leads ORDER BY id ASC").fetchall()
+        used: set[str] = set()
+        for row in rows:
+            current = str(row["dedupe_key"] or "")
+            if current:
+                used.add(current)
+                continue
+            key = normalize_lead_key(str(row["name"]), str(row["address"]))
+            if not key or key == "|":
+                key = f"lead|{int(row['id'])}"
+            if key in used:
+                # Preserve historical duplicates; only new inserts are blocked.
+                key = f"{key}#{int(row['id'])}"
+            conn.execute("UPDATE leads SET dedupe_key = ? WHERE id = ?", (key, int(row["id"])))
+            used.add(key)
 
     def journal_mode(self) -> str:
         with self.session() as conn:
             row = conn.execute("PRAGMA journal_mode;").fetchone()
             return str(row[0]) if row else "unknown"
+
+    def backup_to(self, dest_path: Path) -> Path:
+        """Copy a consistent snapshot of this database using SQLite's online backup API."""
+        dest_path = Path(dest_path)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        src = self.connect()
+        dst = sqlite3.connect(str(dest_path))
+        try:
+            src.backup(dst)
+            dst.commit()
+        finally:
+            dst.close()
+            src.close()
+        return dest_path

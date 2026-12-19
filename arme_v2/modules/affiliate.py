@@ -420,6 +420,14 @@ class AffiliateService:
             "recent_clicks": [dict(r) for r in recent],
         }
 
+    def list_clicks(self, limit: int = 5000) -> list[dict[str, Any]]:
+        with self.db.session() as conn:
+            rows = conn.execute(
+                "SELECT * FROM affiliate_clicks ORDER BY id ASC LIMIT ?",
+                (max(1, min(int(limit), 20000)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     # -------------------------------------------------------------------- guides
     def list_guides(self, include_html: bool = False) -> list[dict[str, Any]]:
         with self.db.session() as conn:

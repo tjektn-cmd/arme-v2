@@ -22,11 +22,17 @@ def test_niche_builder_generates_escaped_storefront_and_serves_preview(client, a
     assert len(body["products"]) == 2
 
     slug = body["storefront"]["slug"]
-    preview = client.get(f"/storefronts/{slug}/index.html")
+    token = body["preview_token"]
+    assert client.get(f"/storefronts/{slug}/index.html").status_code == 401
+    preview = client.get(f"/storefronts/{slug}/index.html", headers=auth_headers)
     assert preview.status_code == 200
+    token_preview = client.get(f"/storefronts/{slug}/index.html", params={"preview_token": token})
+    assert token_preview.status_code == 200
     assert "<script>alert(1)</script>" not in preview.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in preview.text
     assert "Water Filter" in preview.text
+    assert "/api/supply-drop/orders" not in preview.text
+    assert f"/storefronts/{slug}/checkout" in preview.text
 
 
 def test_niche_builder_publish_requires_approval(client, auth_headers):

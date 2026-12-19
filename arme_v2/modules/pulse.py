@@ -99,6 +99,22 @@ class PulseService:
             outreach_total = conn.execute("SELECT COUNT(*) FROM outreach_logs").fetchone()[0]
             pending_approvals = conn.execute("SELECT COUNT(*) FROM approvals WHERE status = 'pending'").fetchone()[0]
             runs_total = conn.execute("SELECT COUNT(*) FROM pipeline_runs").fetchone()[0]
+            dry_run_volume = conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0.0) FROM orders WHERE mode = 'dry_run'"
+            ).fetchone()[0]
+            paid_revenue = conn.execute(
+                "SELECT COALESCE(SUM(amount_usd), 0.0) FROM orders WHERE status = 'paid' AND mode = 'live'"
+            ).fetchone()[0]
+            paid_orders = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE status = 'paid' AND mode = 'live'"
+            ).fetchone()[0]
+            affiliate_clicks = conn.execute("SELECT COUNT(*) FROM affiliate_clicks").fetchone()[0]
+            affiliate_links_configured = conn.execute(
+                "SELECT COUNT(*) FROM affiliate_links WHERE is_configured = 1"
+            ).fetchone()[0]
+            affiliate_guides_published = conn.execute(
+                "SELECT COUNT(*) FROM affiliate_guides WHERE status = 'published'"
+            ).fetchone()[0]
 
         return {
             "storefronts_total": int(storefronts),
@@ -106,11 +122,17 @@ class PulseService:
             "products_total": int(products),
             "orders_total": int(orders_total),
             "orders_live": int(orders_live),
+            "orders_paid": int(paid_orders),
             "gross_order_volume_usd": round(float(revenue_usd), 2),
+            "dry_run_order_volume_usd": round(float(dry_run_volume), 2),
+            "paid_revenue_usd": round(float(paid_revenue), 2),
             "leads_total": int(leads_total),
             "outreach_total": int(outreach_total),
             "pending_approvals": int(pending_approvals),
             "pipeline_runs_total": int(runs_total),
+            "affiliate_clicks_total": int(affiliate_clicks),
+            "affiliate_links_configured": int(affiliate_links_configured),
+            "affiliate_guides_published": int(affiliate_guides_published),
         }
 
     def start_watchdog(self) -> None:
