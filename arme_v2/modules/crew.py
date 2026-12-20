@@ -15,10 +15,15 @@ persistent SQLite memory (cortex_memory):
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, Callable
 
 from ..db import Database, utc_now
@@ -327,6 +332,7 @@ class CrewService:
         llm_hook: Callable[[str, dict[str, Any]], str | None] | None = None,
         llm_provider: str = "",
         llm_model: str = "",
+        llm_client: Any | None = None,
     ) -> None:
         self.db = db
         self.affiliate = affiliate
@@ -337,6 +343,8 @@ class CrewService:
         self.llm_hook = llm_hook
         self.llm_provider = llm_provider
         self.llm_model = llm_model
+        self.llm_client = llm_client
+        self._swarm_llm_lock = threading.Lock()
         self.copy_hook: Callable[[str, dict[str, Any]], str | None] | None = None
         self.gate.register_executor(PUBLISH_ACTION, self._execute_publish_guide)
 
@@ -585,6 +593,11 @@ class CrewService:
             detail = f"{len(auditor.go_slugs)} internal /go link(s) valid and configured"
         checks["valid_internal_links"] = {"passed": links_ok, "detail": detail}
 
+        # (e) citation & claim verification (only for guides produced by the research swarm)
+        plan_id = self._plan_for_guide(slug, content)
+        if plan_id:
+            checks["citation_verification"] = self.verify_citations(slug, content, plan_id)
+
         # (d) HTML safety
         html_issues = list(auditor.issues)
         if auditor.stack:
@@ -661,8 +674,10 @@ class CrewService:
         log.info("Affiliate guide published", extra={"extra_fields": {"slug": slug, "approval_id": approval_id}})
         return {"slug": slug, "status": "published", "url": f"/guides/{slug}"}
 
-    def run_loop(self, trade: str) -> dict[str, Any]:
+    def run_loop(self, trade: str, use_swarm: bool = False) -> dict[str, Any]:
         """Strategist -> Red Team -> Governance (queue only; publishing needs human approval)."""
+        if use_swarm:
+            return self.run_swarm_loop(trade)
         strat = self.strategist_generate(trade)
         slug = strat["guide"]["slug"]
         audit = self.red_team_audit(slug)
@@ -778,4 +793,680 @@ class CrewService:
         if configured:
             status["llm_provider"] = self.llm_provider
             status["llm_model"] = self.llm_model
+        status["crew_research_plans_count"] = self.research_plans_count()
+        status["swarm_workers"] = list(SWARM_WORKER_ROLES)
         return status
+
+    # ================================================================ swarm
+    @property
+    def data_dir(self) -> Path:
+        """Artifact root: parent directory of the active SQLite DB file."""
+        return Path(self.db.db_path).resolve().parent
+
+    @property
+    def artifacts_root(self) -> Path:
+        return self.data_dir / "artifacts"
+
+    def _swarm_llm_available(self) -> bool:
+        client = self.llm_client
+        return client is not None and bool(getattr(client, "configured", False)) and hasattr(client, "complete_text")
+
+    # ------------------------------------------------ step 1: persist plan
+    def create_research_plan(self, trade: str, objective: str | None = None) -> dict[str, Any]:
+        trade = (trade or "").strip()
+        if not trade:
+            raise ValueError("trade is required")
+        trade_key, profile = self._profile(trade)
+        plan_id = f"plan_{uuid.uuid4().hex}"
+        briefs = [json.loads(json.dumps(b)) for b in SWARM_BRIEFS]
+        objective = objective or (
+            f"Research and write an honest software comparison & buying guide for {profile['label']}."
+        )
+        now = utc_now()
+        with self.db.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO crew_research_plans
+                    (id, trade_niche, objective, briefs_json, status, guide_slug, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'planned', NULL, ?, ?)
+                """,
+                (plan_id, trade_key, objective, json.dumps(briefs), now, now),
+            )
+        self.cortex.remember("lead", f"plan:{plan_id}", json.dumps({"trade": trade_key, "workers": list(SWARM_WORKER_ROLES)}),
+                            "planned")
+        return self.get_research_plan(plan_id)  # type: ignore[return-value]
+
+    def _set_plan(self, plan_id: str, status: str | None = None, guide_slug: str | None = None) -> None:
+        sets, params = ["updated_at = ?"], [utc_now()]
+        if status is not None:
+            sets.append("status = ?")
+            params.append(status)
+        if guide_slug is not None:
+            sets.append("guide_slug = ?")
+            params.append(guide_slug)
+        with self.db.session() as conn:
+            conn.execute(f"UPDATE crew_research_plans SET {', '.join(sets)} WHERE id = ?", (*params, plan_id))
+
+    @staticmethod
+    def _plan_row(row: Any) -> dict[str, Any]:
+        d = dict(row)
+        try:
+            d["briefs"] = json.loads(d.get("briefs_json") or "[]")
+        except ValueError:
+            d["briefs"] = []
+        return d
+
+    def get_research_plan(self, plan_id: str) -> dict[str, Any] | None:
+        with self.db.session() as conn:
+            row = conn.execute("SELECT * FROM crew_research_plans WHERE id = ?", (plan_id,)).fetchone()
+            if not row:
+                return None
+            arts = conn.execute(
+                "SELECT * FROM crew_research_artifacts WHERE plan_id = ? ORDER BY created_at, worker_role", (plan_id,)
+            ).fetchall()
+        plan = self._plan_row(row)
+        plan["artifacts"] = [dict(a) for a in arts]
+        plan["artifact_count"] = len(arts)
+        return plan
+
+    def list_research_plans(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.db.session() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.*, (SELECT COUNT(*) FROM crew_research_artifacts a WHERE a.plan_id = p.id) AS artifact_count
+                FROM crew_research_plans p ORDER BY p.created_at DESC, p.rowid DESC LIMIT ?
+                """,
+                (max(1, min(int(limit), 500)),),
+            ).fetchall()
+        return [self._plan_row(r) for r in rows]
+
+    def research_plans_count(self) -> int:
+        with self.db.session() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM crew_research_plans").fetchone()[0])
+
+    def _plan_for_guide(self, slug: str, content: str) -> str | None:
+        m = PLAN_ATTR_RE.search(content or "")
+        if m:
+            return m.group(1).strip()
+        with self.db.session() as conn:
+            row = conn.execute(
+                "SELECT id FROM crew_research_plans WHERE guide_slug = ? ORDER BY created_at DESC LIMIT 1", (slug,)
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    # ---------------------------------------------- step 2: parallel workers
+    def _grounding_tokens(self, programs: list[dict[str, Any]] | None = None) -> set[str]:
+        """Dollar/percentage tokens that appear in the program catalog (the only allowed numbers)."""
+        toks: set[str] = set()
+        for p in self.affiliate.list_programs():
+            toks |= _money_tokens(" ".join(str(p.get(k, "")) for k in ("commission_summary", "name", "category")))
+        return toks
+
+    def _template_findings(
+        self, role: str, trade_key: str, profile: dict[str, Any], selected: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, str]], str]:
+        label = profile["label"]
+        claims: list[dict[str, str]] = []
+
+        def add(statement: str, category: str, source_ref: str) -> None:
+            claims.append({"statement": statement, "category": category, "source_ref": source_ref})
+
+        if role == "pricing_and_specs":
+            for c in selected:
+                prog = c["program"]
+                name = prog["name"]
+                add(
+                    f"{name} is listed in the ARME program catalog under {prog['category']}; its vendor pricing "
+                    "is not stored in the catalog, so confirm current plans and prices on the vendor's site.",
+                    "pricing_model", f"catalog:{c['slug']}",
+                )
+                pros, cons = CATEGORY_PROS_CONS.get(prog["category"], GENERIC_PROS_CONS)
+                add(f"{name} core platform scope ({prog['category']}): {pros}.", "core_features", f"catalog:{c['slug']}")
+                add(f"{name} onboarding/setup note: {cons}.", "onboarding_setup", f"catalog:{c['slug']}")
+            summary = f"Pricing-model and feature-scope notes for {len(selected)} program(s); vendor prices to be confirmed."
+        elif role == "buyer_pain_points":
+            for p in TRADE_PAIN_POINTS.get(trade_key, DEFAULT_PAIN_POINTS):
+                add(p, "operational_bottleneck", f"trade_profile:{trade_key}")
+            for crit in profile["criteria"]:
+                add(f"Buyers in this trade typically evaluate: {crit}.", "buying_criteria", f"trade_profile:{trade_key}")
+            for r in ADOPTION_RISKS:
+                add(r, "adoption_risk", "trade_profile:general")
+            summary = f"Operational bottlenecks, missed-call/scheduling friction and adoption risks for {label}."
+        else:
+            for c in selected:
+                prog = c["program"]
+                name = prog["name"]
+                pros, cons = CATEGORY_PROS_CONS.get(prog["category"], GENERIC_PROS_CONS)
+                add(
+                    f"{name}: positioned for {prog['target_trade']}. Strength: {pros}. Tradeoff: {cons}.",
+                    "trade_fit", f"catalog:{c['slug']}",
+                )
+                size = CATEGORY_BUSINESS_SIZE.get(prog["category"], "small businesses")
+                add(f"{name} is generally best for {size}.", "best_for", f"catalog:{c['slug']}")
+            summary = f"Side-by-side trade fit, strengths/tradeoffs and best-for business sizes for {label}."
+        return claims, summary
+
+    def _llm_findings(
+        self, brief: dict[str, Any], trade_key: str, profile: dict[str, Any], selected: list[dict[str, Any]],
+        grounded: set[str],
+    ) -> tuple[list[dict[str, str]], str] | None:
+        payload = {
+            "brief": brief,
+            "trade_key": trade_key,
+            "audience": profile["label"],
+            "buying_criteria": profile["criteria"],
+            "trade_pain_points": TRADE_PAIN_POINTS.get(trade_key, DEFAULT_PAIN_POINTS),
+            "programs": [
+                {
+                    "name": c["program"]["name"],
+                    "slug": c["slug"],
+                    "category": c["program"]["category"],
+                    "good_fit_for": c["program"]["target_trade"],
+                    "category_strengths": CATEGORY_PROS_CONS.get(c["program"]["category"], GENERIC_PROS_CONS)[0],
+                    "category_tradeoffs": CATEGORY_PROS_CONS.get(c["program"]["category"], GENERIC_PROS_CONS)[1],
+                    "source_ref": f"catalog:{c['slug']}",
+                }
+                for c in selected
+            ],
+        }
+        user = (
+            "Research brief and data (JSON). Cover only your brief's objective and nothing in do_not_cover.\n"
+            + json.dumps(payload, indent=2)
+            + "\n\nRules: use only this data; do not state any price, dollar amount, or percentage; do not invent "
+            "reviews, ratings, statistics or testimonials. Return 3-8 claims."
+        )
+        try:
+            # Serialize swarm LLM calls so parallel workers cannot race past the daily spend cap.
+            with self._swarm_llm_lock:
+                text = self.llm_client.complete_text(
+                    SWARM_WORKER_SYSTEM_PROMPT, user, purpose=f"swarm_worker:{brief['role']}:{trade_key}"
+                )
+        except Exception as exc:
+            log.warning("Swarm worker LLM call failed", extra={"extra_fields": {"error": str(exc)[:200]}})
+            return None
+        if not text:
+            return None
+        try:
+            data = json.loads(_strip_json_fences(text))
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
+            return None
+        claims: list[dict[str, str]] = []
+        for raw in data["claims"][:12]:
+            if isinstance(raw, str):
+                raw = {"statement": raw}
+            if not isinstance(raw, dict):
+                continue
+            statement = " ".join(str(raw.get("statement", "")).split())[:500]
+            if not statement:
+                continue
+            # Drop any claim carrying a dollar/percentage figure that is not in the catalog,
+            # or fabricated-proof language. Never persist invented numbers.
+            if _money_tokens(statement) - grounded:
+                continue
+            if any(p in statement.lower() for p in FABRICATED_PROOF_PHRASES):
+                continue
+            claims.append({
+                "statement": statement,
+                "category": " ".join(str(raw.get("category", brief["role"])).split())[:60] or brief["role"],
+                "source_ref": " ".join(str(raw.get("source_ref", "llm:catalog")).split())[:120] or "llm:catalog",
+            })
+        if not claims:
+            return None
+        summary = " ".join(str(data.get("summary_line", "")).split())[:240]
+        if not summary or (_money_tokens(summary) - grounded):
+            summary = f"{brief['role'].replace('_', ' ')} findings for {profile['label']} ({len(claims)} claims)."
+        return claims, summary
+
+    def _run_worker(
+        self, plan_id: str, brief: dict[str, Any], trade_key: str, profile: dict[str, Any],
+        selected: list[dict[str, Any]], grounded: set[str],
+    ) -> dict[str, Any]:
+        role = brief["role"]
+        findings = None
+        if self._swarm_llm_available():
+            findings = self._llm_findings(brief, trade_key, profile, selected, grounded)
+            mode = "llm" if findings else "llm_fallback_template"
+        else:
+            mode = "template"
+        if not findings:
+            findings = self._template_findings(role, trade_key, profile, selected)
+        claims_raw, summary = findings
+        artifact_id = f"art_{uuid.uuid4().hex}"
+        claims = [
+            {
+                "claim_id": f"{artifact_id}:{i}",
+                "statement": c["statement"],
+                "category": c["category"],
+                "source_ref": c["source_ref"],
+            }
+            for i, c in enumerate(claims_raw, start=1)
+        ]
+        payload = {
+            "artifact_id": artifact_id,
+            "plan_id": plan_id,
+            "worker_role": role,
+            "trade_niche": trade_key,
+            "brief": brief,
+            "programs": [{"name": c["program"]["name"], "slug": c["slug"]} for c in selected],
+            "claims": claims,
+            "summary_line": summary,
+            "generation_mode": mode,
+            "created_at": utc_now(),
+        }
+        out_dir = self.artifacts_root / plan_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"{role}.json"
+        blob = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+        path.write_bytes(blob)
+        digest = hashlib.sha256(blob).hexdigest()
+        with self.db.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO crew_research_artifacts
+                    (id, plan_id, worker_role, file_path, sha256, generation_mode, claim_count, summary_line, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (artifact_id, plan_id, role, str(path), digest, mode, len(claims), summary, utc_now()),
+            )
+        # Compact handoff only: the lead never receives the raw findings in memory.
+        return {
+            "role": role,
+            "artifact_id": artifact_id,
+            "file_path": str(path),
+            "summary_line": summary,
+            "generation_mode": mode,
+            "claim_count": len(claims),
+        }
+
+    def run_parallel_workers(
+        self, plan_id: str, selected: list[dict[str, Any]] | None = None, max_programs: int = 4
+    ) -> list[dict[str, Any]]:
+        plan = self.get_research_plan(plan_id)
+        if not plan:
+            raise KeyError(f"Research plan '{plan_id}' not found")
+        trade_key, profile = self._profile(plan["trade_niche"])
+        if selected is None:
+            if not self.affiliate.list_programs():
+                self.affiliate.seed_starter_programs()
+            selected = self._select_programs(profile, max_programs)
+        grounded = self._grounding_tokens(selected)
+        briefs = [b for b in plan["briefs"] if b.get("role") in SWARM_WORKER_ROLES]
+        self._set_plan(plan_id, "researching")
+        results: dict[str, dict[str, Any]] = {}
+        errors: list[str] = []
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="arme-swarm") as pool:
+            futures = {
+                pool.submit(self._run_worker, plan_id, brief, trade_key, profile, selected, grounded): brief["role"]
+                for brief in briefs
+            }
+            for fut, role in futures.items():
+                try:
+                    results[role] = fut.result()
+                except Exception as exc:
+                    errors.append(f"{role}: {type(exc).__name__}: {exc}")
+        if errors:
+            self._set_plan(plan_id, "failed")
+            raise RuntimeError("Swarm worker failure: " + "; ".join(errors))
+        handoffs = [results[r] for r in SWARM_WORKER_ROLES if r in results]
+        self.cortex.remember(
+            "lead", f"plan:{plan_id}",
+            json.dumps([{"role": h["role"], "artifact_id": h["artifact_id"]} for h in handoffs]),
+            "researched",
+        )
+        return handoffs
+
+    # ------------------------------------ step 3: strategist reads artifacts
+    def _load_artifacts(self, handoffs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        loaded = []
+        for h in handoffs:
+            data = json.loads(Path(h["file_path"]).read_text(encoding="utf-8"))
+            data["_artifact_id"] = h["artifact_id"]
+            loaded.append(data)
+        return loaded
+
+    @staticmethod
+    def _research_section(plan_id: str, artifacts: list[dict[str, Any]]) -> str:
+        titles = {
+            "pricing_and_specs": "Pricing model & setup notes",
+            "buyer_pain_points": "Common operational challenges",
+            "competitive_positioning": "How the options compare for this trade",
+        }
+        blocks = []
+        for art in artifacts:
+            role = art.get("worker_role", "")
+            aid = art["_artifact_id"]
+            items = "".join(
+                f'<li>{html.escape(c["statement"])} <small>[src:{html.escape(aid)}] '
+                f'[{html.escape(c["claim_id"])}]</small></li>'
+                for c in art.get("claims", [])
+            )
+            blocks.append(
+                f'<section data-artifact="{html.escape(aid)}"><h3>{html.escape(titles.get(role, role))}</h3>'
+                f"<ul>{items}</ul></section>"
+            )
+        return (
+            f"\n    {RESEARCH_SECTION_START}\n"
+            '    <div class="research-findings">\n'
+            "    <h2>Research notes</h2>\n"
+            "    <p>Findings below come from saved research artifacts built from the ARME program catalog and "
+            "trade profiles. Confirm current pricing and features on each vendor's site.</p>\n    "
+            + "\n    ".join(blocks)
+            + f"\n    </div>\n    {RESEARCH_SECTION_END}\n  "
+        )
+
+    @staticmethod
+    def _attach_research_metadata(
+        guide_html: str, plan_id: str, artifact_ids: list[str], section: str
+    ) -> str:
+        ids = ",".join(artifact_ids)
+        attrs = f' data-research-plan="{html.escape(plan_id, quote=True)}" data-source-artifacts="{html.escape(ids, quote=True)}"'
+        m = re.search(r"<body\b([^>]*)>", guide_html, re.IGNORECASE) or re.search(r"<html\b([^>]*)>", guide_html, re.IGNORECASE)
+        if m:
+            guide_html = guide_html[: m.end() - 1] + attrs + guide_html[m.end() - 1:]
+        else:
+            guide_html = f"<div{attrs}></div>" + guide_html
+        idx = guide_html.lower().rfind("</main>")
+        if idx == -1:
+            idx = guide_html.lower().rfind("</body>")
+        if idx == -1:
+            return guide_html + section
+        return guide_html[:idx] + section + guide_html[idx:]
+
+    def strategist_synthesize_from_artifacts(
+        self, plan_id: str, handoffs: list[dict[str, Any]], trade: str, max_programs: int = 4
+    ) -> dict[str, Any]:
+        strat = self.strategist_generate(trade, max_programs)
+        slug = strat["guide"]["slug"]
+        artifacts = self._load_artifacts(handoffs)
+        section = self._research_section(plan_id, artifacts)
+        content = self._attach_research_metadata(
+            str(strat["guide"]["html_content"]), plan_id, [h["artifact_id"] for h in handoffs], section
+        )
+        with self.db.session() as conn:
+            conn.execute("UPDATE affiliate_guides SET html_content = ? WHERE slug = ?", (content, slug))
+        self._set_plan(plan_id, "synthesized", guide_slug=slug)
+        rationale = dict(strat["rationale"])
+        rationale["research_plan_id"] = plan_id
+        rationale["artifact_paths"] = [h["file_path"] for h in handoffs]
+        rationale["research_claim_ids"] = [c["claim_id"] for a in artifacts for c in a.get("claims", [])]
+        self.cortex.remember(
+            "strategist", f"plan:{plan_id}",
+            json.dumps({"guide": slug, "artifact_paths": rationale["artifact_paths"]}), "synthesized",
+        )
+        return {"guide": self.affiliate.get_guide(slug), "rationale": rationale, "cortex_entry": strat["cortex_entry"]}
+
+    # ------------------------------------ step 4: citation verification
+    def verify_citations(self, slug: str, content: str, plan_id: str) -> dict[str, Any]:
+        issues: list[str] = []
+        plan = self.get_research_plan(plan_id)
+        if not plan:
+            return {"passed": False, "detail": f"Research plan '{plan_id}' not found", "plan_id": plan_id}
+        rows = {a["worker_role"]: a for a in plan["artifacts"]}
+        root = self.artifacts_root.resolve()
+        artifact_text: dict[str, str] = {}
+        # (a) all 3 expected artifacts exist and match recorded SHA-256
+        for role in SWARM_WORKER_ROLES:
+            row = rows.get(role)
+            if not row:
+                issues.append(f"missing artifact record for worker '{role}'")
+                continue
+            path = Path(row["file_path"])
+            try:
+                path.resolve().relative_to(root)
+            except (ValueError, OSError):
+                issues.append(f"artifact for '{role}' is outside the artifacts directory")
+                continue
+            if not path.is_file():
+                issues.append(f"artifact file missing for worker '{role}'")
+                continue
+            blob = path.read_bytes()
+            if hashlib.sha256(blob).hexdigest() != row["sha256"]:
+                issues.append(f"artifact file for worker '{role}' does not match its recorded SHA-256 (tampered)")
+                continue
+            artifact_text[row["id"]] = blob.decode("utf-8", errors="replace")
+        known_ids = {a["id"] for a in plan["artifacts"]}
+
+        # (b) every cited artifact ID resolves to a saved artifact of this plan
+        cited: set[str] = set()
+        for m in SRC_CITATION_RE.finditer(content):
+            cited.add(m.group(1).strip())
+        am = ARTIFACTS_ATTR_RE.search(content)
+        if am:
+            cited |= {x.strip() for x in am.group(1).split(",") if x.strip()}
+        cited |= set(ARTIFACT_ID_RE.findall(_visible_text(content)))
+        unknown = sorted(c for c in cited if c not in known_ids)
+        if unknown:
+            issues.append("citations to unknown artifacts: " + ", ".join(unknown[:5]))
+        if not cited:
+            issues.append("guide cites no research artifacts")
+
+        # (c) ungrounded dollar/percentage claims and fabricated proof phrases
+        text = _visible_text(content)
+        grounded: set[str] = set()
+        for t in artifact_text.values():
+            try:
+                data = json.loads(t)
+                grounded |= _money_tokens(" ".join(c.get("statement", "") for c in data.get("claims", [])))
+                grounded |= _money_tokens(str(data.get("summary_line", "")))
+            except (ValueError, AttributeError):
+                grounded |= _money_tokens(t)
+        grounded |= self._grounding_tokens()
+        ungrounded = sorted(_money_tokens(text) - grounded)
+        if ungrounded:
+            issues.append("ungrounded dollar/percentage claims: " + ", ".join(ungrounded[:8]))
+        lower = text.lower()
+        proof_hits = [
+            p for p in FABRICATED_PROOF_PHRASES
+            if p in lower and not any(p in t.lower() for t in artifact_text.values())
+        ]
+        if proof_hits:
+            issues.append("fabricated proof phrases: " + ", ".join(proof_hits))
+
+        passed = not issues
+        detail = (
+            f"All {len(SWARM_WORKER_ROLES)} worker artifacts verified (SHA-256), {len(cited)} cited artifact ID(s) "
+            "resolved, no ungrounded numeric or proof claims"
+            if passed else "; ".join(issues)
+        )
+        return {"passed": passed, "detail": detail, "plan_id": plan_id, "artifacts_verified": len(artifact_text)}
+
+    # --------------------------------------------------------- swarm loop
+    def run_swarm_loop(self, trade: str, max_programs: int = 4) -> dict[str, Any]:
+        trade = (trade or "").strip()
+        if not trade:
+            raise ValueError("trade is required")
+        if not self.affiliate.list_programs():
+            self.affiliate.seed_starter_programs()
+        _, profile = self._profile(trade)
+        selected = self._select_programs(profile, max_programs)
+        if not selected:
+            raise ValueError("No affiliate programs available; seed the starter catalog first")
+        plan = self.create_research_plan(trade)  # persisted BEFORE any worker starts
+        plan_id = plan["id"]
+        try:
+            handoffs = self.run_parallel_workers(plan_id, selected, max_programs)
+            strat = self.strategist_synthesize_from_artifacts(plan_id, handoffs, trade, max_programs)
+        except Exception:
+            self._set_plan(plan_id, "failed")
+            raise
+        slug = strat["guide"]["slug"]
+        audit = self.red_team_audit(slug)
+        citation = audit["checks"].get("citation_verification")
+        self._set_plan(plan_id, "verified" if (citation and citation["passed"]) else "failed")
+        submission = None
+        if audit["passed"]:
+            submission = self.submit_for_approval(slug)
+        plan_after = self.get_research_plan(plan_id) or {}
+        return {
+            "guide": self.affiliate.get_guide(slug),
+            "strategist": strat["rationale"],
+            "red_team": {"passed": audit["passed"], "checks": audit["checks"]},
+            "approval": submission["approval"] if submission else None,
+            "next_step": (
+                "Approve the publish_affiliate_guide request in the Governance queue to go live."
+                if submission
+                else "Red Team blocked this guide; fix the findings and re-run the audit."
+            ),
+            "research_plan_id": plan_id,
+            "artifact_paths": [h["file_path"] for h in handoffs],
+            "research_plan": {
+                "plan_id": plan_id,
+                "trade_niche": plan_after.get("trade_niche"),
+                "objective": plan_after.get("objective"),
+                "status": plan_after.get("status"),
+                "guide_slug": plan_after.get("guide_slug"),
+                "briefs": plan_after.get("briefs", []),
+                "workers": handoffs,
+            },
+            "use_swarm": True,
+        }
+
+
+# ===================================================================== swarm
+# Multi-agent research swarm (Anthropic orchestrator/worker pattern):
+#   1. The lead persists a research plan (3 scoped worker briefs) BEFORE any worker runs.
+#   2. 3 workers run in parallel, each seeing only its own brief + do_not_cover list.
+#   3. Workers save full findings to JSON artifact files and hand back only compact paths.
+#   4. Strategist synthesizes the guide by reading the artifact files.
+#   5. Red Team runs a citation/claim-verification pass against the saved artifacts.
+# Worker findings are grounded ONLY in the affiliate program catalog and trade profiles;
+# no prices, statistics, reviews, or testimonials are ever invented.
+
+SWARM_WORKER_ROLES = ("pricing_and_specs", "buyer_pain_points", "competitive_positioning")
+
+SWARM_BRIEFS: list[dict[str, Any]] = [
+    {
+        "role": "pricing_and_specs",
+        "objective": (
+            "Describe each selected program's pricing model as published in the catalog (affiliate/partner terms "
+            "only; vendor list prices are not in the catalog, so say they must be confirmed on the vendor's site), "
+            "the onboarding/setup scope, and the core platform features of its category."
+        ),
+        "output_format": "JSON object {summary_line, claims:[{statement, category, source_ref}]}",
+        "allowed_tools": ["program_catalog", "trade_profile"],
+        "do_not_cover": ["customer pain points", "switching friction", "head-to-head winner rankings"],
+    },
+    {
+        "role": "buyer_pain_points",
+        "objective": (
+            "Identify trade-specific operational bottlenecks for the target trade, missed-call and scheduling "
+            "friction, and risks to team adoption of new software."
+        ),
+        "output_format": "JSON object {summary_line, claims:[{statement, category, source_ref}]}",
+        "allowed_tools": ["trade_profile", "program_catalog"],
+        "do_not_cover": ["pricing tables", "vendor feature checklists", "head-to-head winner rankings"],
+    },
+    {
+        "role": "competitive_positioning",
+        "objective": (
+            "Compare the selected programs side by side for fit with the target trade, list each one's strengths "
+            "and tradeoffs, and note which business sizes each is best for."
+        ),
+        "output_format": "JSON object {summary_line, claims:[{statement, category, source_ref}]}",
+        "allowed_tools": ["program_catalog", "trade_profile"],
+        "do_not_cover": ["raw pricing breakdowns", "step-by-step setup instructions", "customer pain points"],
+    },
+]
+
+SWARM_WORKER_SYSTEM_PROMPT = (
+    "You are one research worker in a multi-agent research team. You receive only your own brief. "
+    "Use ONLY the catalog and trade data provided; never invent prices, statistics, ratings, reviews, "
+    "testimonials, or customer quotes. Stay inside your brief and do not cover anything in do_not_cover. "
+    "Return ONLY a JSON object with keys summary_line (string) and claims (list of objects with "
+    "statement, category, source_ref). No markdown fences, no commentary."
+)
+
+# Trade-specific operational friction, phrased qualitatively (no invented numbers).
+TRADE_PAIN_POINTS: dict[str, list[str]] = {
+    "hvac": [
+        "Calls that come in while technicians are on a job can go unanswered, and the caller may try another company.",
+        "Coordinating dispatch and scheduling across multiple technicians gets harder as the team grows.",
+        "Maintenance-agreement visits are easy to lose track of without recurring service tracking.",
+    ],
+    "plumbing": [
+        "Emergency calls that arrive while a plumber is under a sink or driving between jobs can be missed.",
+        "Quoting and scheduling jobs quickly matters when customers are comparing several companies.",
+        "Repeat and emergency customers expect the business to remember their service history.",
+    ],
+    "barbershop": [
+        "Calls and booking requests during a haircut are hard to answer, which can cost appointments.",
+        "No-shows and forgotten appointments hurt chair time without reminders.",
+        "Keeping clients rebooking depends on consistent follow-up.",
+    ],
+    "auto-repair": [
+        "Calls that come in while staff are working on vehicles or with customers at the counter can be missed.",
+        "Estimates, approvals, and invoices spread across paper and texts are hard to track.",
+        "Service reminders for past customers are easy to forget without customer records.",
+    ],
+    "general-contractor": [
+        "Calls from prospective clients during site work can go unanswered.",
+        "Bids and estimates can stall without consistent follow-up through to signed jobs.",
+        "Progress invoicing and job costing are hard to track across several active jobs.",
+    ],
+}
+DEFAULT_PAIN_POINTS = [
+    "Calls and inquiries that arrive while staff are busy with customers can be missed.",
+    "Scheduling, quoting, and invoicing spread across separate tools creates duplicate data entry.",
+    "Customer follow-up is easy to drop without a shared system.",
+]
+ADOPTION_RISKS = [
+    "Team adoption risk: staff may keep using old habits (paper, texts, spreadsheets) unless the new tool is simple on the job.",
+    "Switching friction: importing existing customers and price lists takes time, so plan the switch around a quieter period.",
+]
+
+CATEGORY_BUSINESS_SIZE: dict[str, str] = {
+    "Field-service management": "solo operators up to multi-technician field teams",
+    "Invoicing & accounting": "solo operators and small service businesses",
+    "Accounting": "small businesses that work with an accountant",
+    "POS, payments & appointments": "appointment-based and walk-in businesses",
+    "CRM & marketing": "growing small businesses",
+    "Sales CRM": "small sales teams and contractors tracking quotes",
+    "CRM, marketing automation & agency platform": "agencies and businesses that want automation in one platform",
+}
+
+MONEY_OR_PCT_RE = re.compile(
+    r"(?:\$|USD\s*|US\$\s*)\s*\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s*(?:%|percent\b)", re.IGNORECASE
+)
+ARTIFACT_ID_RE = re.compile(r"\bart_[A-Za-z0-9][A-Za-z0-9_-]*")
+SRC_CITATION_RE = re.compile(r"\[src:\s*([^\]\s]+)\s*\]")
+PLAN_ATTR_RE = re.compile(r"data-research-plan\s*=\s*[\"']([^\"']+)[\"']")
+ARTIFACTS_ATTR_RE = re.compile(r"data-source-artifacts\s*=\s*[\"']([^\"']*)[\"']")
+FABRICATED_PROOF_PHRASES = [
+    "customers say", "our customers", "verified review", "verified reviews", "5-star", "five-star",
+    "five star", "5 star", "testimonial", "rated #", "trusted by", "studies show", "study shows",
+    "research shows", "according to a survey", "survey found", "% of customers", "case study",
+    "as seen on", "award-winning", "award winning",
+]
+RESEARCH_SECTION_START = "<!-- arme-research:start -->"
+RESEARCH_SECTION_END = "<!-- arme-research:end -->"
+
+
+def _norm_claim_token(tok: str) -> str:
+    t = tok.lower().replace(" ", "").replace(",", "")
+    t = t.replace("usd", "$", ).replace("us$", "$")
+    t = t.replace("percent", "%")
+    return t
+
+
+def _money_tokens(text: str) -> set[str]:
+    return {_norm_claim_token(m.group(0)) for m in MONEY_OR_PCT_RE.finditer(text or "")}
+
+
+def _visible_text(content: str) -> str:
+    t = re.sub(r"<style[\s\S]*?</style>", " ", content, flags=re.IGNORECASE)
+    t = re.sub(r"<!--[\s\S]*?-->", " ", t)
+    t = re.sub(r"<[^>]+>", " ", t)
+    return html.unescape(t)
+
+
+def _strip_json_fences(text: str) -> str:
+    t = (text or "").strip()
+    m = re.match(r"^\x60\x60\x60[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\n?\x60\x60\x60$", t)
+    if m:
+        t = m.group(1).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start != -1 and end > start:
+        t = t[start:end + 1]
+    return t

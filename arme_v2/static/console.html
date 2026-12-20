@@ -62,6 +62,14 @@
       .table-hint { display: block; margin: 0.35rem 0 0.5rem; }
     }
     .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+    input[type="number"], select.ds { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 0.45rem; padding: 0.45rem 0.6rem; font-size: 0.85rem; }
+    .ds-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin-bottom: 0.9rem; }
+    .ds-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .ds-assets { background: var(--card); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.9rem; margin-top: 0.9rem; font-size: 0.86rem; }
+    .ds-assets h3 { font-size: 0.95rem; margin-bottom: 0.3rem; }
+    .ds-assets ul, .ds-assets ol { padding-left: 1.2rem; margin: 0.3rem 0 0.6rem; }
+    .ds-scroll { overflow-x: auto; }
     @media (min-width: 760px) {
       header { padding: 1rem 1.5rem; }
       .auth-bar { width: auto; }
@@ -200,6 +208,9 @@
         </select>
         <button class="secondary" onclick="runCopywriter()">Copywriter draft</button>
         <button onclick="runCrew()">Run Strategist &rarr; Red Team &rarr; Governance</button>
+        <label style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.85rem;" title="3 parallel research workers, saved plan + artifacts, Red Team citation check">
+          <input type="checkbox" id="crewSwarm" checked> Use 3-worker research swarm
+        </label>
         <button class="secondary" onclick="seedAffiliate()">Re-seed Starter Catalog</button>
         <span class="muted" id="affStats"></span>
       </div>
@@ -218,6 +229,14 @@
           <tbody id="affGuidesBody"><tr><td colspan="6" class="muted">Not connected.</td></tr></tbody>
         </table>
       </div>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Crew Research Plans (swarm) <span class="pill pending" id="crewPlansBadge">-</span></h2>
+      <div class="ds-scroll">
+      <table>
+        <thead><tr><th>Plan</th><th>Trade</th><th>Status</th><th>Guide</th><th>Artifacts</th><th>Created (UTC)</th><th>Details</th></tr></thead>
+        <tbody id="crewPlansBody"><tr><td colspan="7" class="muted">Not connected.</td></tr></tbody>
+      </table>
+      </div>
+      <div id="crewPlanDetail" class="ds-assets" style="display:none;"></div>
       <h2 style="font-size:0.9rem; margin-top:1rem;">Cortex Memory (shared crew memory)</h2>
       <div class="table-wrap">
         <table>
@@ -225,6 +244,65 @@
           <tbody id="cortexBody"><tr><td colspan="5" class="muted">Not connected.</td></tr></tbody>
         </table>
       </div>
+    </section>
+
+    <section class="card" id="dropshipScout">
+      <h2>Dropship Scout <span class="pill pending">zero-inventory</span> <span class="pill pending" id="dsBadge">-</span></h2>
+      <p class="muted" style="margin-bottom:0.8rem;">Score product ideas with transparent math: landed cost, payment fees, a returns buffer and ad cost per sale. Winner = net margin &ge; 25%, net profit &ge; $12/order and shipping &le; 12 days. Reject = net profit &le; $0, margin &lt; 15%, or shipping &gt; 15 days. Generated copy is a draft: review it and only state facts you have verified with your supplier.</p>
+      <form class="ds-form" id="dsForm" onsubmit="addDropshipProduct(event)">
+        <label>Title<input type="text" id="dsTitle" required maxlength="200" placeholder="Magnetic cable organizer"></label>
+        <label>Niche<input type="text" id="dsNiche" maxlength="120" placeholder="desk accessories"></label>
+        <label>Supplier platform<input type="text" id="dsPlatform" maxlength="80" placeholder="CJdropshipping"></label>
+        <label>Unit cost ($)<input type="number" id="dsUnit" min="0" step="0.01" required placeholder="6.50"></label>
+        <label>Shipping cost ($)<input type="number" id="dsShip" min="0" step="0.01" value="0"></label>
+        <label>Sale price ($)<input type="number" id="dsPrice" min="0.01" step="0.01" required placeholder="29.99"></label>
+        <label>Ad cost / sale ($)<input type="number" id="dsCpa" min="0" step="0.01" value="12"></label>
+        <label>Shipping days<input type="number" id="dsDays" min="0" max="365" step="1" value="7"></label>
+        <label>&nbsp;<button type="submit">Add &amp; Score Product</button></label>
+      </form>
+      <div id="dsResult" class="banner" style="margin-bottom:0.9rem; display:none;"></div>
+      <div class="ds-scroll">
+      <table>
+        <thead><tr><th>Title</th><th>Niche</th><th>Sale price</th><th>Net profit</th><th>Net margin</th><th>Break-even ROAS</th><th>Verdict</th><th>Status</th><th>Copy</th></tr></thead>
+        <tbody id="dsBody"><tr><td colspan="9" class="muted">Not connected.</td></tr></tbody>
+      </table>
+      </div>
+      <div id="dsAssets" class="ds-assets" style="display:none;"></div>
+    </section>
+
+    <section class="card" id="attributionSection">
+      <h2>Attribution &amp; Kill/Scale <span class="pill pending" id="attrBadge">14-day window</span></h2>
+      <p class="muted" style="margin-bottom:0.8rem;">Tracks the funnel per source / campaign / hook: offer page views, /go clicks, free-setup claims, and verified conversions you log. <strong>Scale</strong> = any conversion, or &ge; 2 claims with &ge; 5 clicks. <strong>Kill</strong> = at least 14 days old, &ge; 25 clicks or &ge; 50 views, and zero claims and conversions. Everything else = <strong>keep testing</strong>.</p>
+      <form class="ds-form" id="attrForm" onsubmit="buildAttrLink(event)">
+        <label>Path<select class="ds" id="attrPath">
+          <option value="/offer/highlevel">/offer/highlevel</option>
+          <option value="/free-setup">/free-setup</option>
+          <option value="/go/highlevel">/go/highlevel</option>
+          <option value="/guides/">/guides/ (add slug below)</option>
+        </select></label>
+        <label>Guide slug (optional)<input type="text" id="attrGuide" maxlength="120" placeholder="hvac-software-guide"></label>
+        <label>Source<input type="text" id="attrSource" maxlength="80" placeholder="tiktok"></label>
+        <label>Medium<input type="text" id="attrMedium" maxlength="80" placeholder="social"></label>
+        <label>Campaign<input type="text" id="attrCampaign" maxlength="80" placeholder="missed-call-launch"></label>
+        <label>Hook / content<input type="text" id="attrContent" maxlength="80" placeholder="hook-curiosity-1"></label>
+        <label>&nbsp;<button type="submit">Build Tracked Link</button></label>
+      </form>
+      <div id="attrLinkOut" class="banner" style="margin-bottom:0.9rem; display:none; word-break:break-all;"></div>
+      <div class="ds-scroll">
+      <table>
+        <thead><tr><th>Source</th><th>Campaign</th><th>Hook</th><th>Views</th><th>Clicks</th><th>Leads</th><th>Conv.</th><th>Revenue</th><th>CTR</th><th>Age (days)</th><th>Verdict</th></tr></thead>
+        <tbody id="attrBody"><tr><td colspan="11" class="muted">Not connected.</td></tr></tbody>
+      </table>
+      </div>
+      <h2 style="font-size:0.9rem; margin-top:1rem;">Log a verified conversion</h2>
+      <form class="ds-form" id="convForm" onsubmit="logConversion(event)">
+        <label>Slug<input type="text" id="convSlug" maxlength="80" value="highlevel" required></label>
+        <label>Revenue ($)<input type="number" id="convRevenue" min="0" step="0.01" required placeholder="97.00"></label>
+        <label>Source<input type="text" id="convSource" maxlength="80" placeholder="tiktok"></label>
+        <label>Campaign<input type="text" id="convCampaign" maxlength="80"></label>
+        <label>Hook / content<input type="text" id="convContent" maxlength="80"></label>
+        <label>&nbsp;<button type="submit" class="secondary">Record Conversion</button></label>
+      </form>
     </section>
 
     <section class="card" id="offerLeadsCard">
@@ -495,6 +573,8 @@
         await refreshAffiliate();
         await refreshOfferLeads();
         await refreshPhase3();
+        await refreshDropship();
+        await refreshAttribution();
         setBanner(statusMsg || ("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready."));
       } catch (e) {
         setBanner("Error: " + e.message);
@@ -689,12 +769,186 @@
     }
     async function runCrew() {
       var trade = document.getElementById("crewTrade").value;
+      var swarmEl = document.getElementById("crewSwarm");
+      var useSwarm = swarmEl ? swarmEl.checked : true;
       try {
-        var r = await api("/api/crew/run", { method: "POST", body: JSON.stringify({ trade: trade }) });
+        var r = await api("/api/crew/run", { method: "POST", body: JSON.stringify({ trade: trade, use_swarm: useSwarm }) });
         var checks = Object.keys(r.red_team.checks).map(function(k) { return k + ": " + (r.red_team.checks[k].passed ? "PASS" : "FAIL (" + r.red_team.checks[k].detail + ")"); }).join(" | ");
-        showCrewResult("Guide " + r.guide.slug + " (" + r.guide.status + ") — Red Team " + (r.red_team.passed ? "PASSED" : "FAILED") + ". " + checks + ". " + r.next_step);
+        var swarmNote = r.use_swarm ? " [3-worker swarm, plan " + r.research_plan_id + "]" : " [single-call Strategist]";
+        showCrewResult("Guide " + r.guide.slug + " (" + r.guide.status + ")" + swarmNote + " — Red Team " + (r.red_team.passed ? "PASSED" : "FAILED") + ". " + checks + ". " + r.next_step);
         refreshAll();
       } catch (e) { setBanner("Crew error: " + e.message); }
+    }
+    function planPill(st) {
+      var cls = st === "verified" ? "ok" : (st === "failed" ? "err" : "pending");
+      return '<span class="pill ' + cls + '">' + esc(st) + "</span>";
+    }
+    async function refreshCrewPlans() {
+      var data = await api("/api/crew/plans?limit=15");
+      document.getElementById("crewPlansBadge").textContent = data.count + " total";
+      var tb = document.getElementById("crewPlansBody");
+      tb.innerHTML = data.plans.length ? data.plans.map(function(p) {
+        return "<tr><td class=\"muted\">" + esc(p.id) + "</td><td>" + esc(p.trade_niche) + "</td><td>" + planPill(p.status) + "</td><td>" + esc(p.guide_slug || "-") +
+          "</td><td>" + esc(p.artifact_count) + "</td><td class=\"muted\">" + esc(String(p.created_at).slice(0, 16).replace("T", " ")) +
+          '</td><td><button class="secondary" data-id="' + esc(p.id) + '" onclick="showCrewPlan(this.getAttribute(\'data-id\'))">Inspect</button></td></tr>';
+      }).join("") : '<tr><td colspan="7" class="muted">No swarm research plans yet. Run the crew with the swarm checkbox on.</td></tr>';
+    }
+    async function showCrewPlan(id) {
+      var el = document.getElementById("crewPlanDetail");
+      try {
+        var p = (await api("/api/crew/plans/" + encodeURIComponent(id))).plan;
+        var html = "<div class=\"muted\">Plan <strong>" + esc(p.id) + "</strong> &middot; " + esc(p.trade_niche) + " &middot; status: " + planPill(p.status) + "</div>";
+        html += "<p>" + esc(p.objective) + "</p><p><strong>Worker briefs</strong></p><ul>" + (p.briefs || []).map(function(b) {
+          return "<li><strong>" + esc(b.role || "") + "</strong>: " + esc(b.objective || "") +
+            ((b.do_not_cover && b.do_not_cover.length) ? ' <span class="muted">(do not cover: ' + esc(b.do_not_cover.join(", ")) + "</span>" : "") + "</li>";
+        }).join("") + "</ul><p><strong>Artifacts</strong></p><ul>" + (p.workers || []).map(function(w) {
+          return "<li>" + esc(w.role) + ' <span class="muted">[' + esc(w.generation_mode) + ", " + esc(w.claim_count) + " claims]</span> " + esc(w.summary_line) +
+            '<br><span class="muted">' + esc(w.file_path) + " &middot; sha256 " + esc(String(w.sha256).slice(0, 12)) + "&hellip;</span></li>";
+        }).join("") + "</ul>";
+        html += '<p class="muted">Red Team citation status: ' + (p.status === "verified" ? "passed (artifacts intact and claims backed)" : (p.status === "failed" ? "failed or blocked" : "not finished")) + "</p>";
+        el.innerHTML = html;
+        el.style.display = "block";
+      } catch (e) { setBanner("Could not load plan: " + e.message); }
+    }
+    function attrPill(v) {
+      var cls = v === "scale" ? "ok" : (v === "kill" ? "err" : "pending");
+      return '<span class="pill ' + cls + '">' + esc(String(v).replace("_", " ")) + "</span>";
+    }
+    async function refreshAttribution() {
+      await refreshCrewPlans();
+      var s = await api("/api/attribution/summary?days=14");
+      var badge = document.getElementById("attrBadge");
+      badge.textContent = s.scale_count + " scale | " + s.keep_testing_count + " keep testing | " + s.kill_count + " kill | $" + s.totals.revenue_usd.toFixed(2);
+      badge.className = "pill " + (s.scale_count ? "ok" : "pending");
+      var tb = document.getElementById("attrBody");
+      tb.innerHTML = s.groups.length ? s.groups.map(function(g) {
+        return "<tr><td>" + esc(g.utm_source) + "</td><td>" + esc(g.utm_campaign || "-") + "</td><td>" + esc(g.utm_content || "-") +
+          "</td><td>" + esc(g.offer_views) + "</td><td>" + esc(g.clicks) + "</td><td>" + esc(g.lead_claims) + "</td><td>" + esc(g.conversions) +
+          "</td><td>$" + Number(g.revenue_usd).toFixed(2) + "</td><td>" + esc(g.click_through_rate_pct) + "%</td><td>" + esc(g.age_days) +
+          '</td><td title="' + esc(g.verdict_reason) + '">' + attrPill(g.verdict) + "</td></tr>";
+      }).join("") : '<tr><td colspan="11" class="muted">No attributed traffic in the last 14 days yet. Build a tracked link above and share it.</td></tr>';
+    }
+    async function buildAttrLink(ev) {
+      ev.preventDefault();
+      var path = document.getElementById("attrPath").value;
+      var guide = document.getElementById("attrGuide").value.trim();
+      if (path === "/guides/" && guide) path = "/guides/" + encodeURIComponent(guide);
+      var out = document.getElementById("attrLinkOut");
+      try {
+        var r = await api("/api/attribution/link", { method: "POST", body: JSON.stringify({
+          path: path, base_url: window.location.origin,
+          utm_source: document.getElementById("attrSource").value, utm_medium: document.getElementById("attrMedium").value,
+          utm_campaign: document.getElementById("attrCampaign").value, utm_content: document.getElementById("attrContent").value }) });
+        out.style.display = "block";
+        out.innerHTML = 'Tracked link: <a id="attrLink" href="' + esc(r.url) + '" target="_blank" rel="noopener" style="color:var(--accent);">' + esc(r.url) + '</a> <button class="secondary" onclick="copyAttrLink()">Copy</button>';
+        out.setAttribute("data-url", r.url);
+      } catch (e) { out.style.display = "block"; out.textContent = "Could not build link: " + e.message; }
+    }
+    function copyAttrLink() {
+      var url = document.getElementById("attrLinkOut").getAttribute("data-url") || "";
+      if (navigator.clipboard && url) { navigator.clipboard.writeText(url).then(function() { setBanner("Tracked link copied."); }); }
+    }
+    async function logConversion(ev) {
+      ev.preventDefault();
+      try {
+        await api("/api/attribution/conversions", { method: "POST", body: JSON.stringify({
+          slug: document.getElementById("convSlug").value, revenue_usd: parseFloat(document.getElementById("convRevenue").value || "0"),
+          utm_source: document.getElementById("convSource").value, utm_campaign: document.getElementById("convCampaign").value,
+          utm_content: document.getElementById("convContent").value }) });
+        setBanner("Conversion recorded.");
+        await refreshAttribution();
+      } catch (e) { setBanner("Could not record conversion: " + e.message); }
+    }
+    var DS_STATUSES = ["scouted", "approved", "listed", "paused", "rejected"];
+    var dsProducts = [];
+    function dsMoney(v) { return v === null || v === undefined ? "-" : (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(2); }
+    function dsVerdictPill(v) {
+      var cls = v === "winner" ? "ok" : (v === "borderline" ? "pending" : "err");
+      return '<span class="pill ' + cls + '">' + esc(v) + '</span>';
+    }
+    async function refreshDropship() {
+      var r = await api("/api/dropship/products");
+      dsProducts = r.products || [];
+      var sm = r.summary || {};
+      document.getElementById("dsBadge").textContent = (sm.total || 0) + " scouted | " + (sm.winners || 0) + " winners | " + (sm.listed || 0) + " listed";
+      var body = document.getElementById("dsBody");
+      body.innerHTML = dsProducts.length ? dsProducts.map(function(p) {
+        var opts = DS_STATUSES.map(function(st) {
+          return '<option value="' + st + '"' + (st === p.status ? " selected" : "") + '>' + st + '</option>';
+        }).join("");
+        var reasons = (p.verdict_reasons || []).join(" ");
+        return "<tr><td>" + esc(p.title) + (p.supplier_platform ? '<div class="muted">' + esc(p.supplier_platform) + "</div>" : "") +
+          "</td><td>" + esc(p.niche) + "</td><td>" + dsMoney(p.sale_price_usd) + "</td><td>" + dsMoney(p.net_profit_usd) +
+          "</td><td>" + Number(p.net_margin_pct).toFixed(1) + "%</td><td>" + (p.breakeven_roas === null ? "-" : Number(p.breakeven_roas).toFixed(2)) +
+          '</td><td title="' + esc(reasons) + '">' + dsVerdictPill(p.verdict) + "</td>" +
+          '<td><select class="ds" data-id="' + esc(p.id) + '" onchange="setDropshipStatus(this.getAttribute(\'data-id\'), this.value)">' + opts + "</select></td>" +
+          '<td><button class="secondary" data-id="' + esc(p.id) + '" onclick="generateDropshipCopy(this.getAttribute(\'data-id\'))">' +
+          (p.product_copy ? "Regenerate Copy &amp; Hooks" : "Generate Copy &amp; Hooks") + "</button>" +
+          (p.product_copy ? ' <button class="secondary" data-id="' + esc(p.id) + '" onclick="showDropshipAssets(this.getAttribute(\'data-id\'))">View</button>' : "") +
+          "</td></tr>";
+      }).join("") : '<tr><td colspan="9" class="muted">No products scouted yet. Add one above.</td></tr>';
+    }
+    async function addDropshipProduct(ev) {
+      ev.preventDefault();
+      var payload = {
+        title: document.getElementById("dsTitle").value.trim(),
+        niche: document.getElementById("dsNiche").value.trim(),
+        supplier_platform: document.getElementById("dsPlatform").value.trim(),
+        unit_cost_usd: parseFloat(document.getElementById("dsUnit").value),
+        shipping_cost_usd: parseFloat(document.getElementById("dsShip").value || "0"),
+        sale_price_usd: parseFloat(document.getElementById("dsPrice").value),
+        ad_cpa_usd: parseFloat(document.getElementById("dsCpa").value || "12"),
+        shipping_days: parseInt(document.getElementById("dsDays").value || "7", 10)
+      };
+      var box = document.getElementById("dsResult");
+      try {
+        var r = await api("/api/dropship/products", { method: "POST", body: JSON.stringify(payload) });
+        var p = r.product;
+        box.style.display = "block";
+        box.innerHTML = "<strong>" + esc(p.title) + "</strong>: " + dsVerdictPill(p.verdict) + " | net profit " + dsMoney(p.net_profit_usd) +
+          " | margin " + Number(p.net_margin_pct).toFixed(1) + "% | break-even ROAS " + (p.breakeven_roas === null ? "-" : Number(p.breakeven_roas).toFixed(2)) +
+          '<div class="muted">' + esc((p.verdict_reasons || []).join(" ")) + "</div>";
+        document.getElementById("dsForm").reset();
+        document.getElementById("dsCpa").value = "12";
+        document.getElementById("dsDays").value = "7";
+        document.getElementById("dsShip").value = "0";
+        await refreshDropship();
+      } catch (e) {
+        box.style.display = "block";
+        box.textContent = "Could not add product: " + (typeof e.message === "string" ? e.message : JSON.stringify(e.message));
+      }
+    }
+    async function setDropshipStatus(id, status) {
+      try {
+        await api("/api/dropship/products/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ status: status }) });
+        await refreshDropship();
+      } catch (e) { setBanner("Error updating dropship product: " + e.message); }
+    }
+    function renderDropshipAssets(p, mode) {
+      var el = document.getElementById("dsAssets");
+      var c = p.product_copy, hooks = p.ad_hooks || [];
+      if (!c) { el.style.display = "none"; return; }
+      var html = '<div class="muted" style="margin-bottom:0.4rem;">Draft copy for <strong>' + esc(p.title) + "</strong> (generation mode: " + esc(mode || p.copy_generation_mode || "-") + "). Review before publishing.</div>";
+      html += "<h3>" + esc(c.headline) + "</h3><p>" + esc(c.subheadline) + "</p><ul>" +
+        (c.bullets || []).map(function(b) { return "<li>" + esc(b) + "</li>"; }).join("") + "</ul>";
+      html += '<p><strong>Shipping:</strong> ' + esc(c.shipping_note) + "</p><p><strong>FAQ</strong></p><ul>" +
+        (c.faq || []).map(function(f) { return "<li><strong>" + esc(f.question) + "</strong> " + esc(f.answer) + "</li>"; }).join("") + "</ul>";
+      html += "<p><strong>TikTok / Reels hooks</strong></p><ol>" + hooks.map(function(h) {
+        return "<li>" + esc(h.hook) + ' <span class="muted">(' + esc(h.angle) + ")</span> &mdash; " + esc(h.cta) + "</li>";
+      }).join("") + "</ol>";
+      el.innerHTML = html;
+      el.style.display = "block";
+    }
+    function showDropshipAssets(id) {
+      var p = dsProducts.filter(function(x) { return String(x.id) === String(id); })[0];
+      if (p) renderDropshipAssets(p);
+    }
+    async function generateDropshipCopy(id) {
+      try {
+        var r = await api("/api/dropship/products/" + encodeURIComponent(id) + "/generate-copy", { method: "POST" });
+        await refreshDropship();
+        renderDropshipAssets(r.product, r.generation_mode);
+      } catch (e) { setBanner("Copy generation failed: " + e.message); }
     }
     async function auditGuide(slug) {
       try {

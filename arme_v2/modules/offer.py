@@ -6,7 +6,7 @@ import html
 import json
 import re
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from ..db import Database, utc_now
 
@@ -50,7 +50,8 @@ def parse_json_object(body: bytes) -> dict[str, Any]:
 
 
 def honeypot_tripped(payload: dict[str, Any]) -> bool:
-    return bool(_clip(payload.get(HONEYPOT_FIELD), 500))
+    # hp_field is the original trap; website is accepted as a second honeypot name.
+    return bool(_clip(payload.get(HONEYPOT_FIELD), 500) or _clip(payload.get("website"), 500))
 
 
 def validate_claim(payload: dict[str, Any]) -> dict[str, Any]:
@@ -118,13 +119,30 @@ def _page_shell(title: str, body: str) -> str:
 </html>"""
 
 
-def landing_html() -> str:
-    body = """
+def _cta_href(placement: str, utm: dict[str, str] | None) -> str:
+    incoming = {k: v for k, v in (utm or {}).items() if v}
+    if incoming:
+        params = dict(incoming)
+        params.setdefault("utm_content", placement)
+    else:
+        params = {"utm_source": "offer-highlevel", "utm_campaign": placement}
+    return html.escape(f"/go/highlevel?{urlencode(params)}", quote=True)
+
+
+def landing_html(utm: dict[str, str] | None = None) -> str:
+    hero_href = _cta_href("hero", utm)
+    form_href = _cta_href("form", utm)
+    utm_hidden = "".join(
+        f'<input type="hidden" name="{html.escape(k, quote=True)}" value="{html.escape(v, quote=True)}">'
+        for k, v in (utm or {}).items()
+        if k in ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term") and v
+    )
+    body = f"""
     <p class="muted">For local trades and small-business owners</p>
     <h1>Free done-for-you missed-call text-back and online booking setup</h1>
     <p>If you run HVAC, plumbing, electrical, roofing, or a general contracting crew, missed calls often become missed jobs. Start a 14-day HighLevel trial through our tracked link, then claim a free setup of missed-call text-back and online booking.</p>
     <div class="cta-row">
-      <a class="cta" href="/go/highlevel" target="_blank" rel="noopener noreferrer sponsored">Start the 14-day HighLevel trial</a>
+      <a class="cta" href="{hero_href}" target="_blank" rel="noopener noreferrer sponsored">Start the 14-day HighLevel trial</a>
       <a class="cta" href="#claim" style="background:#1e293b;color:#f8fafc;border:1px solid #2a3b58;">Claim Your Free Setup</a>
     </div>
 
@@ -176,14 +194,19 @@ def landing_html() -> str:
           <label for="hp_field">Leave this field empty</label>
           <input id="hp_field" name="hp_field" type="text" tabindex="-1" autocomplete="off">
         </div>
+        {utm_hidden}
         <button type="submit">Claim Your Free Setup</button>
       </form>
     </section>
 
     <p class="disclosure" data-affiliate-disclosure="true">Affiliate disclosure: this page includes a tracked HighLevel affiliate link. If you start a trial or become a paying HighLevel customer through that link, we may earn a commission. HighLevel sets trial length, pricing, and product features. This page does not claim customer results or income.</p>
-    <p class="cta-row"><a class="cta" href="/go/highlevel" target="_blank" rel="noopener noreferrer sponsored">Continue to HighLevel</a></p>
+    <p class="cta-row"><a class="cta" href="{form_href}" target="_blank" rel="noopener noreferrer sponsored">Continue to HighLevel</a></p>
     """
     return _page_shell("Free missed-call text-back setup", body)
+
+
+def render_landing_page(utm: dict[str, str] | None = None) -> str:
+    return landing_html(utm)
 
 
 def confirmation_html() -> str:

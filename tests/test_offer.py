@@ -78,7 +78,7 @@ def test_offer_landing_page_is_honest_and_mobile_first(client):
     assert "2-way SMS inbox" in html or "2-way sms inbox" in html.lower()
     assert "online booking calendar" in html.lower()
     assert "new-lead alerts" in html.lower() or "New-lead alerts" in html
-    assert 'href="/go/highlevel"' in html
+    assert 'href="/go/highlevel?utm_source=offer-highlevel&amp;utm_campaign=hero"' in html
     assert 'target="_blank"' in html
     assert "Claim Your Free Setup" in html
     assert 'action="/offer/highlevel/claim"' in html
