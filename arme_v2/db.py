@@ -299,6 +299,20 @@ CREATE TABLE IF NOT EXISTS scheduled_job_runs (
     FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id)
 );
 
+CREATE TABLE IF NOT EXISTS offer_leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_slug TEXT NOT NULL DEFAULT 'highlevel',
+    name TEXT NOT NULL,
+    business_name TEXT NOT NULL,
+    trade TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    highlevel_signup_confirmed INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL
+);
+
 """
 
 # Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
@@ -425,6 +439,10 @@ class Database:
             )
         if _table_exists(conn, "scheduled_job_runs"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_scheduled_job_runs_job_id ON scheduled_job_runs(job_id)")
+        if _table_exists(conn, "offer_leads"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_offer_leads_slug_created ON offer_leads(offer_slug, created_at)"
+            )
 
     @staticmethod
     def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:

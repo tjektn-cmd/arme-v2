@@ -227,6 +227,18 @@
       </div>
     </section>
 
+    <section class="card" id="offerLeadsCard">
+      <h2>Offer Leads <span class="pill pending" id="offerLeadCountPill">0</span></h2>
+      <p class="muted" style="margin-bottom:0.85rem;">HighLevel free-setup claims from <a href="/offer/highlevel" target="_blank" rel="noopener" style="color:var(--accent);">/offer/highlevel</a>. Change a status to update the lead. Newest requests appear first.</p>
+      <p class="muted table-hint">Swipe the table sideways to see contact details and status.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Business</th><th>Trade</th><th>Email</th><th>Phone</th><th>Trial</th><th>Status</th><th>Notes</th><th>When</th></tr></thead>
+          <tbody id="offerLeadsBody"><tr><td colspan="10" class="muted">Not connected.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="card">
       <h2>Recent Orders</h2>
       <div class="table-wrap">
@@ -481,6 +493,7 @@
         }).join("") : '<tr><td colspan="4" class="muted">No suppressed addresses.</td></tr>';
 
         await refreshAffiliate();
+        await refreshOfferLeads();
         await refreshPhase3();
         setBanner(statusMsg || ("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready."));
       } catch (e) {
@@ -633,6 +646,33 @@
       cb.innerHTML = cx.length ? cx.map(function(e) {
         return "<tr><td>" + esc(e.id) + "</td><td>" + esc(e.role) + "</td><td>" + esc(e.topic) + "</td><td>" + esc(e.outcome) + "</td><td class=\"muted\">" + esc(e.entry) + "</td></tr>";
       }).join("") : '<tr><td colspan="5" class="muted">Cortex memory is empty.</td></tr>';
+    }
+    async function refreshOfferLeads() {
+      var data = await api("/api/affiliate/offer-leads");
+      var leads = data.leads || [];
+      var pill = document.getElementById("offerLeadCountPill");
+      if (pill) pill.textContent = String(data.count || leads.length || 0);
+      var body = document.getElementById("offerLeadsBody");
+      var statuses = ["new", "contacted", "scheduled", "completed", "archived"];
+      body.innerHTML = leads.length ? leads.map(function(lead) {
+        var select = '<select id="offer-lead-status-' + esc(lead.id) + '" onchange="saveOfferLead(' + Number(lead.id) + ')">' +
+          statuses.map(function(s) {
+            return '<option value="' + s + '"' + (lead.status === s ? " selected" : "") + ">" + s + "</option>";
+          }).join("") + "</select>";
+        return "<tr><td>" + esc(lead.id) + "</td><td>" + esc(lead.name) + "</td><td>" + esc(lead.business_name) +
+          "</td><td>" + esc(lead.trade) + "</td><td>" + esc(lead.email) + "</td><td>" + esc(lead.phone) +
+          "</td><td>" + (Number(lead.highlevel_signup_confirmed) ? "yes" : "no") + "</td><td>" + select +
+          "</td><td>" + esc(lead.notes) + "</td><td>" + esc(lead.created_at) + "</td></tr>";
+      }).join("") : '<tr><td colspan="10" class="muted">No offer leads yet.</td></tr>';
+    }
+    async function saveOfferLead(id) {
+      try {
+        await api("/api/affiliate/offer-leads/" + encodeURIComponent(id), {
+          method: "PATCH",
+          body: JSON.stringify({ status: document.getElementById("offer-lead-status-" + id).value })
+        });
+        refreshAll("Offer lead " + id + " updated.");
+      } catch (e) { setBanner("Offer lead update failed: " + e.message); }
     }
     function showCrewResult(msg) {
       var el = document.getElementById("crewResult");

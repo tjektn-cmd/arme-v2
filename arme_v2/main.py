@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,17 @@ from .modules.distribution import DistributionService
 from .modules.llm import LLMClient
 from .modules.local_sweep import LocalSweepService
 from .modules.niche_builder import NicheBuilderService
+from .modules.offer import (
+    MAX_BODY_BYTES,
+    OfferLeadError,
+    OfferService,
+    confirmation_html,
+    error_html,
+    honeypot_tripped,
+    landing_html,
+    parse_json_object,
+    parse_urlencoded,
+)
 from .modules.outreach import OutreachService, verify_unsubscribe_token
 from .modules.pulse import PulseService
 from .modules.revenue import RevenueService
@@ -255,6 +267,11 @@ class SchedulerJobUpdate(BaseModel):
     payload: dict[str, Any] | None = None
 
 
+class OfferLeadUpdateRequest(BaseModel):
+    status: str | None = None
+    notes: str | None = None
+
+
 def _checkout_result_html(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -279,6 +296,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     local_sweep = LocalSweepService(db, cfg)
     outreach = OutreachService(db, cfg, gate)
     affiliate = AffiliateService(db)
+    offers = OfferService(db)
     llm_client = LLMClient(cfg, gate)
     llm_hook = llm_client.make_strategist_hook() if cfg.llm_api_key else None
     crew = CrewService(
@@ -360,6 +378,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.outreach = outreach
     app.state.pulse = pulse
     app.state.affiliate = affiliate
+    app.state.offers = offers
     app.state.crew = crew
     app.state.llm_client = llm_client
     app.state.catalogs = catalogs
@@ -585,17 +604,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/overview", dependencies=[Depends(require_auth)])
     def overview() -> dict[str, Any]:
+        offer_leads_count = offers.count()
         return {
             "version": __version__,
             "config": cfg.public_summary(),
             "guardrails": pulse.check_guardrails(persist=False),
             "metrics": pulse.metrics_summary(),
+            "offer_leads_count": offer_leads_count,
             "modules": {
                 "niche_builder": {**niche_builder.status(), "enabled": toggles.is_enabled("niche_builder")},
                 "supply_drop": {**supply_drop.status(), "enabled": toggles.is_enabled("supply_drop")},
                 "local_sweep": {**local_sweep.status(), "enabled": toggles.is_enabled("local_sweep")},
                 "outreach": {**outreach.status(), "enabled": toggles.is_enabled("outreach")},
-                "affiliate": {**affiliate.status(), "enabled": toggles.is_enabled("affiliate")},
+                "affiliate": {
+                    **affiliate.status(),
+                    "enabled": toggles.is_enabled("affiliate"),
+                    "offer_leads_count": offer_leads_count,
+                },
                 "crew": {**crew.status(), "enabled": toggles.is_enabled("crew")},
             },
             "toggles": toggles.list_toggles(),
@@ -908,6 +933,59 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
+    @app.get("/offer/highlevel", response_class=HTMLResponse)
+    def highlevel_offer_page() -> HTMLResponse:
+        return HTMLResponse(content=landing_html(), status_code=200)
+
+    @app.get("/free-setup")
+    def free_setup_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/offer/highlevel", status_code=302)
+
+    async def _read_capped_body(request: Request) -> bytes:
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_BODY_BYTES:
+                    raise HTTPException(status_code=413, detail="Request body too large")
+            except ValueError:
+                pass
+        body = await request.body()
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Request body too large")
+        return body
+
+    @app.post("/offer/highlevel/claim")
+    async def claim_highlevel_offer(request: Request) -> Response:
+        content_type = (request.headers.get("content-type") or "").lower()
+        wants_html = "application/json" not in content_type
+        body = await _read_capped_body(request)
+        try:
+            if "application/json" in content_type:
+                payload = parse_json_object(body)
+                wants_html = False
+            else:
+                payload = parse_urlencoded(body)
+        except json.JSONDecodeError:
+            if wants_html:
+                return HTMLResponse(error_html("The request body was not valid JSON."), status_code=400)
+            raise HTTPException(status_code=400, detail="Malformed JSON")
+
+        if honeypot_tripped(payload):
+            if wants_html:
+                return HTMLResponse(confirmation_html(), status_code=201)
+            return JSONResponse(content={"ok": True, "dropped": True}, status_code=201)
+
+        try:
+            lead = offers.create_lead(payload)
+        except OfferLeadError as exc:
+            if wants_html:
+                return HTMLResponse(error_html(str(exc)), status_code=422)
+            raise HTTPException(status_code=422, detail=str(exc))
+
+        if wants_html:
+            return HTMLResponse(confirmation_html(), status_code=201)
+        return JSONResponse(content={"ok": True, "lead": lead}, status_code=201)
+
     @app.get("/guides", response_class=HTMLResponse)
     def guides_index() -> HTMLResponse:
         return HTMLResponse(content=distribution.guides_index_html(), status_code=200)
@@ -981,6 +1059,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/affiliate/analytics", dependencies=[Depends(require_auth)])
     def affiliate_analytics() -> dict[str, Any]:
         return affiliate.analytics_summary()
+
+    @app.get("/api/affiliate/offer-leads", dependencies=[Depends(require_auth)])
+    def list_offer_leads() -> dict[str, Any]:
+        return offers.list_leads()
+
+    @app.patch("/api/affiliate/offer-leads/{lead_id}", dependencies=[Depends(require_auth)])
+    def update_offer_lead(lead_id: int, req: OfferLeadUpdateRequest) -> dict[str, Any]:
+        try:
+            return {"lead": offers.update_lead(lead_id, status=req.status, notes=req.notes)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except OfferLeadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/affiliate/clicks.csv", dependencies=[Depends(require_auth)])
     def export_affiliate_clicks_csv() -> Response:
