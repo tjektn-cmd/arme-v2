@@ -493,6 +493,31 @@ CREATE TABLE IF NOT EXISTS task_queue (
     finished_at TEXT
 );
 
+-- Autopilot: single-row operator config + chained cycle history.
+-- CREATE TABLE IF NOT EXISTS keeps existing databases and data intact on upgrade.
+CREATE TABLE IF NOT EXISTS autopilot_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'semi_autonomous',
+    focus TEXT NOT NULL DEFAULT 'highlevel',
+    public_base_url TEXT NOT NULL DEFAULT 'https://18-217-138-45.sslip.io',
+    daily_posts INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS autopilot_runs (
+    id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    focus TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    approval_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_autopilot_runs_started ON autopilot_runs (started_at);
+
 """
 
 # Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
@@ -658,6 +683,19 @@ class Database:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_utm_campaigns_campaign ON utm_campaigns(utm_campaign)")
         if _table_exists(conn, "media_jobs"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_media_jobs_kind ON media_jobs(kind)")
+        if _table_exists(conn, "autopilot_runs"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_autopilot_runs_started ON autopilot_runs(started_at)")
+        if _table_exists(conn, "autopilot_config"):
+            row = conn.execute("SELECT id FROM autopilot_config WHERE id = 1").fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO autopilot_config
+                        (id, enabled, mode, focus, public_base_url, daily_posts, updated_at)
+                    VALUES (1, 0, 'semi_autonomous', 'highlevel', 'https://18-217-138-45.sslip.io', 1, ?)
+                    """,
+                    (utc_now(),),
+                )
 
     @staticmethod
     def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:

@@ -62,6 +62,20 @@
       .table-hint { display: block; margin: 0.35rem 0 0.5rem; }
     }
     .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); }
+    .tab-bar { display: flex; gap: 0.45rem; padding: 0.7rem 0.9rem 0; max-width: 1240px; margin: 0 auto; }
+    .tab-bar button { flex: 1; background: var(--card); color: var(--text); border: 1px solid var(--border); }
+    .tab-bar button.active { background: var(--accent); color: #082f49; border-color: var(--accent); }
+    .ap-toggle { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin: 0.4rem 0 0.8rem; }
+    .switch { position: relative; width: 64px; height: 36px; flex: 0 0 auto; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .switch span { position: absolute; inset: 0; background: #334155; border-radius: 999px; cursor: pointer; }
+    .switch span:before { content: ""; position: absolute; width: 28px; height: 28px; left: 4px; top: 4px; background: #fff; border-radius: 50%; transition: transform 0.15s; }
+    .switch input:checked + span { background: var(--ok); }
+    .switch input:checked + span:before { transform: translateX(28px); }
+    .ap-preview { white-space: pre-wrap; margin: 0.45rem 0; }
+    .ap-link { word-break: break-all; color: var(--accent); }
+    .empty-state { text-align: center; padding: 1.2rem 0.4rem; color: var(--muted); }
+    [hidden] { display: none !important; }
     input[type="number"], select.ds { background: var(--bg); color: var(--text); border: 1px solid var(--border);
       border-radius: 0.45rem; padding: 0.45rem 0.6rem; font-size: 0.85rem; }
     .ds-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin-bottom: 0.9rem; }
@@ -75,6 +89,8 @@
       .auth-bar { width: auto; }
       .auth-bar input { width: 220px; }
       main { padding: 1.5rem; gap: 1.25rem; }
+      .tab-bar { padding: 0.9rem 1.5rem 0; }
+      .tab-bar button { flex: 0 0 160px; }
       .stat-val { font-size: 1.65rem; }
       .brief-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .approval-card .row { flex-wrap: nowrap; }
@@ -87,12 +103,56 @@
   <header>
     <div class="brand">ARME <span>v2</span> Live Console</div>
     <div class="auth-bar">
-      <input id="tokenInput" type="password" placeholder="Bearer API token">
+      <input id="tokenInput" type="password" placeholder="Bearer API token" aria-label="Bearer API token">
       <button onclick="saveToken()">Connect</button>
       <button class="secondary" onclick="refreshAll()">Refresh</button>
     </div>
   </header>
+  <nav class="tab-bar" aria-label="Console sections">
+    <button type="button" id="tabAutopilot" class="active" onclick="showTab('autopilot')">Autopilot</button>
+    <button type="button" id="tabAdvanced" onclick="showTab('advanced')">Advanced</button>
+  </nav>
   <main>
+    <div id="autopilotTab">
+      <div id="autopilotBanner" class="banner">Connect with your API token to load Autopilot.</div>
+
+      <section class="card" id="autopilotStatusCard">
+        <h2>Autopilot Status <span id="apModeBadge" class="pill pending plain">semi_autonomous</span></h2>
+        <div class="ap-toggle">
+          <div>
+            <div class="stat-label">Autopilot</div>
+            <div class="stat-val" id="apEnabledLabel">Off</div>
+          </div>
+          <label class="switch" title="Turn Autopilot on or off">
+            <input type="checkbox" id="apEnabledToggle" onchange="toggleAutopilot(this.checked)">
+            <span></span>
+          </label>
+        </div>
+        <div class="controls" style="margin-bottom:0.8rem;">
+          <button onclick="runAutopilotCycle()">Run Cycle Now</button>
+        </div>
+        <p id="apLastRun" class="muted">Last run: none yet.</p>
+        <p style="margin-top:0.55rem;"><span id="apHealthBadge" class="pill pending plain">health unknown</span></p>
+      </section>
+
+      <section class="card" id="autopilotApprovalsCard">
+        <h2>Approvals</h2>
+        <div id="apApprovalsBody"><p class="muted">Not connected.</p></div>
+      </section>
+
+      <section class="card" id="autopilotScoreboardCard">
+        <h2>Scoreboard</h2>
+        <div class="grid-4" id="apScoreGrid">
+          <div class="card"><div class="stat-label">Clicks</div><div class="stat-val" id="apClicks">-</div></div>
+          <div class="card"><div class="stat-label">Leads</div><div class="stat-val" id="apLeads">-</div></div>
+          <div class="card"><div class="stat-label">Scheduled Posts</div><div class="stat-val" id="apPosts">-</div></div>
+          <div class="card"><div class="stat-label">Top Winner / Kill Flags</div><div class="stat-val" id="apWinner">-</div></div>
+        </div>
+        <div id="apCampaigns" class="muted" style="margin-top:0.8rem;">Campaigns will appear here.</div>
+      </section>
+    </div>
+
+    <div id="advancedTab" hidden>
     <div id="statusBanner" class="banner">Enter your ARME_API_TOKEN to load live module telemetry and approval queue.</div>
 
     <section class="card" id="morningBriefCard">
@@ -543,6 +603,7 @@
         </table>
       </div>
     </section>
+    </div>
   </main>
 
   <script>
@@ -682,6 +743,7 @@
         await refreshDropship();
         await refreshAttribution();
         await refreshModule9();
+        await refreshAutopilot();
         setBanner(statusMsg || ("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready."));
       } catch (e) {
         setBanner("Error: " + e.message);
@@ -1397,6 +1459,96 @@
         await api("/api/queue/jobs", { method: "POST", body: JSON.stringify({ job_type: "link_health_scan", payload: {} }) });
         await refreshAll("Link health scan queued.");
       } catch (e) { setBanner("Queue enqueue failed: " + e.message); }
+    }
+    function showTab(name) {
+      var auto = name !== "advanced";
+      document.getElementById("autopilotTab").hidden = !auto;
+      document.getElementById("advancedTab").hidden = auto;
+      document.getElementById("tabAutopilot").className = auto ? "active" : "";
+      document.getElementById("tabAdvanced").className = auto ? "" : "active";
+    }
+    async function refreshAutopilot() {
+      var banner = document.getElementById("autopilotBanner");
+      if (!getToken()) {
+        banner.textContent = "Connect with your API token to load Autopilot.";
+        return;
+      }
+      var data = await api("/api/autopilot/summary");
+      var cfg = data.config || {};
+      var st = data.status || {};
+      document.getElementById("apEnabledToggle").checked = !!cfg.enabled;
+      document.getElementById("apEnabledLabel").textContent = cfg.enabled ? "On" : "Off";
+      var modeBadge = document.getElementById("apModeBadge");
+      modeBadge.textContent = cfg.mode || "semi_autonomous";
+      modeBadge.className = "pill " + (cfg.enabled ? "ok" : "pending") + " plain";
+      document.getElementById("apLastRun").textContent = "Last run: " + (st.last_run_summary || "none yet.");
+      var health = document.getElementById("apHealthBadge");
+      health.textContent = st.health_line || st.health || "unknown";
+      health.className = "pill " + ((st.health === "ok") ? "ok" : "err");
+      banner.textContent = (cfg.enabled ? "Autopilot is on." : "Autopilot is off.") +
+        " Mode: " + (cfg.mode || "semi_autonomous") + ". Focus: " + (cfg.focus || "highlevel") + ".";
+
+      var pending = data.pending_approvals || [];
+      var box = document.getElementById("apApprovalsBody");
+      if (!pending.length) {
+        box.innerHTML = '<div class="empty-state">All caught up</div>';
+      } else {
+        box.innerHTML = pending.map(function(item) {
+          return '<div class="approval-card"><div><strong>' + esc(item.title) + '</strong></div>' +
+            '<div class="muted">' + esc(item.platform) + ' · ' + esc(item.created_at) + '</div>' +
+            '<div class="ap-preview">' + esc(item.preview) + '</div>' +
+            '<div class="ap-link">' + esc(item.tracked_url) + '</div>' +
+            '<div class="row">' +
+            '<button class="approve" data-id="' + esc(item.id) + '" onclick="decideAutopilot(this.getAttribute(\'data-id\'), \'approve\')">Approve</button>' +
+            '<button class="reject" data-id="' + esc(item.id) + '" onclick="decideAutopilot(this.getAttribute(\'data-id\'), \'deny\')">Skip</button>' +
+            '</div></div>';
+        }).join("");
+      }
+
+      var sb = data.scoreboard || {};
+      document.getElementById("apClicks").textContent = sb.clicks || 0;
+      document.getElementById("apLeads").textContent = sb.leads || 0;
+      document.getElementById("apPosts").textContent = sb.scheduled_posts || 0;
+      var winner = sb.top_winner ? sb.top_winner : "None yet";
+      document.getElementById("apWinner").textContent = winner + " / " + (sb.kill_flags || 0) + " kill";
+      var camps = sb.campaigns || [];
+      document.getElementById("apCampaigns").innerHTML = camps.length
+        ? camps.map(function(c) {
+            return "<div>" + esc(c.campaign || "campaign") + " · " + esc(c.source) + " · " +
+              esc(c.clicks) + " clicks · " + esc(c.verdict) + "</div>";
+          }).join("")
+        : "No campaigns yet.";
+    }
+    async function toggleAutopilot(enabled) {
+      try {
+        await api("/api/autopilot/config", { method: "POST", body: JSON.stringify({ enabled: !!enabled }) });
+        await refreshAutopilot();
+      } catch (e) {
+        document.getElementById("autopilotBanner").textContent = "Could not update Autopilot: " + e.message;
+      }
+    }
+    async function runAutopilotCycle() {
+      try {
+        document.getElementById("autopilotBanner").textContent = "Running Autopilot cycle…";
+        var r = await api("/api/autopilot/run", { method: "POST", body: JSON.stringify({}) });
+        var summary = (r.run && r.run.summary) || "Cycle finished.";
+        await refreshAutopilot();
+        document.getElementById("autopilotBanner").textContent = summary;
+      } catch (e) {
+        document.getElementById("autopilotBanner").textContent = "Cycle failed: " + e.message;
+      }
+    }
+    async function decideAutopilot(id, decision) {
+      try {
+        await api("/api/autopilot/approvals/" + id + "/decide", {
+          method: "POST",
+          body: JSON.stringify({ decision: decision })
+        });
+        await refreshAutopilot();
+        if (getToken()) refreshAll();
+      } catch (e) {
+        document.getElementById("autopilotBanner").textContent = "Decision failed: " + e.message;
+      }
     }
     if (getToken()) { refreshAll(); }
   </script>

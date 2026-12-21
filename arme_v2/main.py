@@ -23,6 +23,7 @@ from .db import Database
 from .governance import GovernanceGate
 from .logging_utils import configure_logging, get_logger
 from .modules.affiliate import AffiliateLinkError, AffiliateService
+from .modules.autopilot import AutopilotError, AutopilotService
 from .modules.attribution import (
     AttributionError,
     AttributionService,
@@ -411,6 +412,23 @@ class QueueJobRequest(BaseModel):
     max_attempts: int = Field(3, ge=1, le=8)
 
 
+class AutopilotConfigRequest(BaseModel):
+    enabled: bool | None = None
+    mode: str | None = Field(None, max_length=40)
+    focus: str | None = Field(None, max_length=40)
+    public_base_url: str | None = Field(None, max_length=300)
+    daily_posts: int | None = Field(None, ge=1, le=10)
+
+
+class AutopilotRunRequest(BaseModel):
+    focus: str | None = Field(None, max_length=40)
+
+
+class AutopilotDecideRequest(BaseModel):
+    decision: str = Field(..., min_length=1, max_length=20)
+    note: str = ""
+
+
 def _checkout_result_html(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -477,6 +495,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pulse.link_health = link_health
     pulse.queue = queue
     pulse.cache = cache
+    autopilot = AutopilotService(
+        db,
+        cfg,
+        gate,
+        crew,
+        dropship,
+        attribution,
+        media_factory,
+        postiz,
+        pulse,
+        offers,
+    )
     demo_agency = DemoAgencyService(
         db, cfg, local_sweep, niche_builder, outreach, crew, toggles, pulse=pulse
     )
@@ -548,8 +578,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pulse.start_watchdog()
         scheduler.start_background()
         queue.start_background()
+        autopilot.start_background()
         log.info("ARME v2 started", extra={"extra_fields": {"version": __version__, "wal": db.journal_mode()}})
         yield
+        await autopilot.stop_background()
         await queue.stop_background()
         await scheduler.stop_background()
         await pulse.stop_watchdog()
@@ -589,6 +621,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.link_health = link_health
     app.state.media_factory = media_factory
     app.state.postiz = postiz
+    app.state.autopilot = autopilot
 
     def _ensure_module(name: str) -> None:
         try:
@@ -1799,6 +1832,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/cache/stats", dependencies=[Depends(require_auth)])
     def cache_stats() -> dict[str, Any]:
         return cache.stats()
+
+    # --- Autopilot ---
+
+    @app.get("/api/autopilot/summary", dependencies=[Depends(require_auth)])
+    def autopilot_summary() -> dict[str, Any]:
+        return autopilot.summary()
+
+    @app.post("/api/autopilot/config", dependencies=[Depends(require_auth)])
+    def autopilot_config(req: AutopilotConfigRequest) -> dict[str, Any]:
+        try:
+            return {"config": autopilot.update_config(**req.model_dump())}
+        except AutopilotError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/autopilot/run", dependencies=[Depends(require_auth)])
+    def autopilot_run(req: AutopilotRunRequest | None = None) -> dict[str, Any]:
+        try:
+            focus = req.focus if req is not None else None
+            return autopilot.run_cycle(focus=focus)
+        except AutopilotError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/autopilot/approvals/{approval_id}/decide", dependencies=[Depends(require_auth)])
+    def autopilot_decide(approval_id: str, req: AutopilotDecideRequest) -> dict[str, Any]:
+        try:
+            return autopilot.decide(approval_id, req.decision, note=req.note)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except AutopilotError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
     return app
 

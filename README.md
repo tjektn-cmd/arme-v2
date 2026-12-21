@@ -67,6 +67,13 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 - Trend Radar: `GET /api/trend-radar`, `POST /api/trend-radar/scan`.
 - Scheduler: `GET|POST /api/scheduler/jobs`, `PATCH /api/scheduler/jobs/{id}`, `GET /api/scheduler/runs`, `POST /api/scheduler/tick`. Jobs may only read, draft, and queue Governance approvals.
 
+## Autopilot
+Semi-autonomous cycle: attribution kill/scale feedback → Crew swarm or Dropship Scout → tracked short-form draft → one Governance approval. Nothing posts until you approve.
+- Console: `/console` opens on the **Autopilot** tab (status, approvals, scoreboard). **Advanced** keeps every existing module panel.
+- `GET /api/autopilot/summary`, `POST /api/autopilot/config`, `POST /api/autopilot/run`
+- `POST /api/autopilot/approvals/{id}/decide` with `{"decision":"approve"|"deny"}`. Approve dispatches through Postiz (dry-run default; live still gated).
+- Background loop runs one cycle every 24h only when `enabled=1`. Disabled during tests.
+
 ## Module 9, Postiz, link health, queue, and cache
 - Ambient Loop Builder: `POST /api/media/ambient-loops`, `GET /api/media/jobs`, `POST /api/media/jobs/{id}/execute` (dry-run default; local FFmpeg stream-copy only when explicitly requested).
 - Shorts Composer: `POST /api/media/shorts/compose`, `GET /api/media/shorts` (Red Team audited; tracked `/go/{slug}` UTM URL). Toggle `media_factory` / `shorts_composer` without restarting.
