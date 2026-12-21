@@ -2,6 +2,9 @@
 
 A lean, single-process, human-governed rebuild of ARME engineered for **AWS** and launched from **AWS CloudShell**.
 
+## Module 9 defaults
+Ambient loops stay in plan/dry-run until you explicitly execute them. Shorts stay draft-only after Red Team review. Postiz never publishes without Governance approval. The task queue and cache need no extra containers on a 1 GB `t3.micro`.
+
 ## Key Upgrades over OG ARME
 - **1 Modular FastAPI + SQLite (WAL) Service** instead of 60 crash-looping containers.
 - **Closed-Loop Revenue Spine**:
@@ -52,7 +55,7 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 - Demo Agency: `POST /api/pipeline/demo-agency` (dry-run default; queues outreach drafts with private preview URLs).
 - Catalogs: `GET|POST /api/catalogs`, `GET /api/catalogs/{id}`, `POST /api/catalogs/{id}/import`. Build with `catalog_id` and optional `template=marketplace`.
 - Revenue: `GET|POST /api/revenue/entries`, `POST /api/revenue/import`, `GET /api/revenue/summary`.
-- Modules: `GET /api/modules`, `PATCH /api/modules/{module}` (`outreach`, `local_sweep`, `niche_builder`, `supply_drop`, `affiliate`, `crew`).
+- Modules: `GET /api/modules`, `PATCH /api/modules/{module}` (`outreach`, `local_sweep`, `niche_builder`, `supply_drop`, `affiliate`, `crew`, `media_factory`, `shorts_composer`).
 - Morning Brief: `GET /api/pulse/morning-brief`, `POST /api/pulse/morning-brief/notify`.
 - Telegram: set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Unset values no-op. `ARME_TELEGRAM_DRY_RUN` defaults to true.
 
@@ -63,3 +66,12 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 - Copywriter: `POST /api/crew/copywriter` (LLM when configured, deterministic fallback otherwise; Red Team audited).
 - Trend Radar: `GET /api/trend-radar`, `POST /api/trend-radar/scan`.
 - Scheduler: `GET|POST /api/scheduler/jobs`, `PATCH /api/scheduler/jobs/{id}`, `GET /api/scheduler/runs`, `POST /api/scheduler/tick`. Jobs may only read, draft, and queue Governance approvals.
+
+## Module 9, Postiz, link health, queue, and cache
+- Ambient Loop Builder: `POST /api/media/ambient-loops`, `GET /api/media/jobs`, `POST /api/media/jobs/{id}/execute` (dry-run default; local FFmpeg stream-copy only when explicitly requested).
+- Shorts Composer: `POST /api/media/shorts/compose`, `GET /api/media/shorts` (Red Team audited; tracked `/go/{slug}` UTM URL). Toggle `media_factory` / `shorts_composer` without restarting.
+- Link health: `POST /api/links/health/scan`, `GET /api/links/health`, `GET /api/links/health/conversion`. Broken links and conversion warnings surface in Pulse, Morning Brief, and Telegram.
+- Postiz: `POST /api/postiz/schedule`, `GET /api/postiz/posts`. Set `POSTIZ_API_KEY` and `POSTIZ_BASE_URL`. Dry-run is the default; live schedule/publish requires Governance approval.
+- Closed-loop UTM: `POST|GET /api/utm/campaigns`, `GET /api/utm/campaigns/performance`.
+- Queue: `POST|GET /api/queue/jobs`, `GET /api/queue/metrics`, `POST /api/queue/tick`. Pulse alerts when depth exceeds `ARME_QUEUE_DEPTH_ALERT_THRESHOLD`.
+- Cache: in-memory TTL/LRU by default. Set `REDIS_URL` to use Redis; unreachable Redis falls back to memory. `GET /api/cache/stats`.

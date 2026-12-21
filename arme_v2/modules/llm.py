@@ -345,6 +345,48 @@ class LLMClient:
         )
         return self.complete(system_prompt, user_prompt)
 
+    def generate_shorts_script(self, context: dict[str, Any]) -> dict[str, Any] | None:
+        source = context.get("source") or {}
+        banned = ", ".join(BANNED_PHRASES)
+        system_prompt = (
+            "You write short-form video scripts for honest product comparisons.\n"
+            "Return JSON only with keys script, storyboard, captions, cta_overlay.\n"
+            "storyboard is a list of {scene, seconds, caption, visual}.\n"
+            "Include an FTC affiliate disclosure and the exact tracked URL from the user message.\n"
+            "No hype, no income claims, no urgency tricks.\n"
+            f"Never use these phrases: {banned}."
+        )
+        user_prompt = (
+            f"Title: {source.get('title')}\n"
+            f"Summary: {source.get('summary')}\n"
+            f"Tracked URL: {context.get('utm_url')}\n"
+            f"Affiliate slug: {context.get('affiliate_slug')}\n"
+            "Write the JSON now."
+        )
+        raw = self.complete(system_prompt, user_prompt)
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, dict) or not parsed.get("script"):
+            return None
+        return parsed
+
+    def make_shorts_hook(self) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
+        def _hook(context: dict[str, Any]) -> dict[str, Any] | None:
+            try:
+                return self.generate_shorts_script(context)
+            except Exception as exc:
+                log.warning(
+                    "Shorts LLM hook failed",
+                    extra={"extra_fields": {"error": self._redact(exc)}},
+                )
+                return None
+
+        return _hook
+
     def make_copywriter_hook(self) -> Callable[[str, dict[str, Any]], str | None]:
         def _hook(kind: str, context: dict[str, Any]) -> str | None:
             try:
