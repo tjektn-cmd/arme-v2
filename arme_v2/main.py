@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -1866,6 +1866,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.get("/api/autopilot/media/{filename}", dependencies=[Depends(require_auth)])
+    def autopilot_pin_media(filename: str) -> FileResponse:
+        try:
+            path = autopilot.pin_media_file(filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Pin graphic not found")
+        return FileResponse(path, media_type="image/png", filename=path.name)
 
     return app
 

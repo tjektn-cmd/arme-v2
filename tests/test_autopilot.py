@@ -44,6 +44,7 @@ def test_autopilot_endpoints_require_auth(client):
     assert client.post(
         "/api/autopilot/approvals/apr_missing/decide", json={"decision": "approve"}
     ).status_code in (401, 403)
+    assert client.get("/api/autopilot/media/pin-demo.png").status_code in (401, 403)
 
 
 def test_autopilot_config_update(client, auth_headers):
@@ -93,11 +94,13 @@ def test_run_cycle_highlevel_queues_approval_with_tracked_url(client, auth_heade
     assert approval["action_type"] == AUTOPILOT_DISPATCH_ACTION
     payload = approval["payload"]
     assert payload["tracked_url"].startswith(
-        "https://18-217-138-45.sslip.io/free-setup?utm_source=social&utm_medium=organic&utm_campaign="
+        "https://18-217-138-45.sslip.io/free-setup?utm_source=pinterest&utm_medium=organic&utm_campaign="
     )
     assert payload["tracked_url"] in payload["post_copy"]
-    assert payload["platform"]
+    assert payload["platform"] == "pinterest"
     assert payload["title"]
+    assert payload["pin_filename"].endswith(".png")
+    assert payload["pin_media_url"] == f"/api/autopilot/media/{payload['pin_filename']}"
     steps = {s["step"] for s in run["steps"]}
     assert {"attribution_feedback", "research", "draft_utm", "approval_queue"} <= steps
     research = next(s for s in run["steps"] if s["step"] == "research")
@@ -112,7 +115,14 @@ def test_run_cycle_highlevel_queues_approval_with_tracked_url(client, auth_heade
     assert item["preview"]
     assert item["tracked_url"] == payload["tracked_url"]
     assert item["platform"] == payload["platform"]
+    assert item["pin_filename"] == payload["pin_filename"]
     assert item["created_at"]
+    assert summary["postiz"]["mode_label"] == "Postiz: Dry-run"
+    assert "POSTIZ_API_KEY" not in str(summary)
+    media = client.get(payload["pin_media_url"], headers=auth_headers)
+    assert media.status_code == 200
+    assert media.headers["content-type"].startswith("image/png")
+    assert media.content[:8] == b"\x89PNG\r\n\x1a\n"
     assert "clicks" in summary["scoreboard"]
     assert "leads" in summary["scoreboard"]
     assert "scheduled_posts" in summary["scoreboard"]
@@ -168,7 +178,7 @@ def test_run_cycle_dropship_and_attribution_avoid_kill(client, auth_headers, set
     assert body["run"]["focus"] == "dropship"
     campaign = body["approval"]["payload"]["campaign_slug"]
     assert campaign != "dropship-magnetic-cable-organizer"
-    assert "/free-setup?utm_source=social&utm_medium=organic&utm_campaign=" in body["approval"]["payload"]["tracked_url"]
+    assert "/free-setup?utm_source=pinterest&utm_medium=organic&utm_campaign=" in body["approval"]["payload"]["tracked_url"]
 
 
 def test_approve_dispatches_to_postiz_dry_run(client, auth_headers):
@@ -277,6 +287,11 @@ def test_console_renders_autopilot_and_advanced_tabs(client):
     assert "/api/autopilot/approvals/" in html
     assert "esc(item.preview)" in html
     assert "esc(item.tracked_url)" in html
+    assert "Postiz: Dry-run" in html
+    assert "Postiz: Live (Pinterest)" in html
+    assert "apPostizBadge" in html
+    assert "data-pin-src" in html
+    assert "/api/autopilot/media/" in html or "pin_media_url" in html
     # Advanced keeps every existing module section and XSS helper.
     for label in (
         "Dropship Scout",
