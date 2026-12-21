@@ -362,6 +362,29 @@ CREATE TABLE IF NOT EXISTS crew_research_plans (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS media_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    source_path TEXT NOT NULL DEFAULT '',
+    manifest_json TEXT NOT NULL DEFAULT '{}',
+    target_duration_seconds INTEGER NOT NULL DEFAULT 3600,
+    cta_path TEXT NOT NULL DEFAULT '',
+    utm_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'planned',
+    dry_run INTEGER NOT NULL DEFAULT 1,
+    ffmpeg_command TEXT NOT NULL DEFAULT '[]',
+    output_path TEXT NOT NULL DEFAULT '',
+    red_team_passed INTEGER NOT NULL DEFAULT 0,
+    red_team_notes TEXT NOT NULL DEFAULT '',
+    approval_id TEXT,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS crew_research_artifacts (
     id TEXT PRIMARY KEY,
     plan_id TEXT NOT NULL,
@@ -399,6 +422,77 @@ CREATE INDEX IF NOT EXISTS idx_utm_events_campaign ON utm_events (utm_campaign, 
 CREATE INDEX IF NOT EXISTS idx_utm_events_source_content ON utm_events (utm_source, utm_content);
 CREATE INDEX IF NOT EXISTS idx_utm_events_created ON utm_events (created_at);
 
+CREATE TABLE IF NOT EXISTS shorts_scripts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_kind TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    script TEXT NOT NULL DEFAULT '',
+    storyboard_json TEXT NOT NULL DEFAULT '[]',
+    captions_json TEXT NOT NULL DEFAULT '[]',
+    cta_overlay TEXT NOT NULL DEFAULT '',
+    utm_url TEXT NOT NULL DEFAULT '',
+    affiliate_slug TEXT NOT NULL DEFAULT '',
+    generation TEXT NOT NULL DEFAULT 'template',
+    red_team_passed INTEGER NOT NULL DEFAULT 0,
+    red_team_notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS link_health_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL,
+    destination_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    http_status INTEGER NOT NULL DEFAULT 0,
+    final_url TEXT NOT NULL DEFAULT '',
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    checked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS utm_campaigns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    utm_source TEXT NOT NULL DEFAULT '',
+    utm_medium TEXT NOT NULL DEFAULT '',
+    utm_campaign TEXT NOT NULL DEFAULT '',
+    utm_content TEXT NOT NULL DEFAULT '',
+    affiliate_slug TEXT NOT NULL DEFAULT '',
+    media_job_id INTEGER,
+    postiz_post_id INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS postiz_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER,
+    platform TEXT NOT NULL DEFAULT 'youtube',
+    content TEXT NOT NULL DEFAULT '',
+    utm_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'dry_run',
+    dry_run INTEGER NOT NULL DEFAULT 1,
+    approval_id TEXT,
+    external_id TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    error TEXT NOT NULL DEFAULT '',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+);
+
 """
 
 # Columns added after the original schema. Applied with ALTER TABLE so existing DBs keep their rows.
@@ -417,15 +511,22 @@ _MIGRATION_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("lead_id", "INTEGER"),
         ("order_kind", "TEXT NOT NULL DEFAULT 'product'"),
     ],
-    "revenue_entries": [
-        ("lead_id", "INTEGER"),
-        ("order_id", "TEXT NOT NULL DEFAULT ''"),
-    ],
     "leads": [
         ("email", "TEXT NOT NULL DEFAULT ''"),
         ("status", "TEXT NOT NULL DEFAULT 'new'"),
         ("notes", "TEXT NOT NULL DEFAULT ''"),
         ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "affiliate_clicks": [
+        ("utm_medium", "TEXT NOT NULL DEFAULT ''"),
+        ("utm_content", "TEXT NOT NULL DEFAULT ''"),
+    ],
+    "revenue_entries": [
+        ("lead_id", "INTEGER"),
+        ("order_id", "TEXT NOT NULL DEFAULT ''"),
+        ("utm_campaign", "TEXT NOT NULL DEFAULT ''"),
+        ("utm_medium", "TEXT NOT NULL DEFAULT ''"),
+        ("utm_content", "TEXT NOT NULL DEFAULT ''"),
     ],
 }
 
@@ -549,6 +650,14 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_utm_events_source_content ON utm_events (utm_source, utm_content)"
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_utm_events_created ON utm_events (created_at)")
+        if _table_exists(conn, "link_health_checks"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_link_health_slug ON link_health_checks(slug)")
+        if _table_exists(conn, "task_queue"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_task_queue_status ON task_queue(status)")
+        if _table_exists(conn, "utm_campaigns"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_utm_campaigns_campaign ON utm_campaigns(utm_campaign)")
+        if _table_exists(conn, "media_jobs"):
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_media_jobs_kind ON media_jobs(kind)")
 
     @staticmethod
     def _backfill_lead_dedupe_keys(conn: sqlite3.Connection) -> None:

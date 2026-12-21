@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .auth import bearer_token_matches, require_auth
 from .backup import create_backup
+from .cache import CacheService
 from .config import Settings, load_settings
 from .csv_export import CLICK_CSV_FIELDS, LEAD_CSV_FIELDS, rows_to_csv
 from .db import Database
@@ -34,8 +35,10 @@ from .modules.demo_agency import DemoAgencyService
 from .modules.deposits import DepositService
 from .modules.distribution import DistributionService
 from .modules.dropship import DropshipError, DropshipService, score_product
+from .modules.link_health import LinkHealthService
 from .modules.llm import LLMClient
 from .modules.local_sweep import LocalSweepService
+from .modules.media_factory import MediaFactoryService
 from .modules.niche_builder import NicheBuilderService
 from .modules.offer import (
     MAX_BODY_BYTES,
@@ -49,9 +52,12 @@ from .modules.offer import (
     parse_urlencoded,
 )
 from .modules.outreach import OutreachService, verify_unsubscribe_token
+from .modules.postiz import PostizService
 from .modules.pulse import PulseService
+from .modules.queue import QueueGuardrailError, TaskQueueService
 from .modules.revenue import RevenueService
 from .modules.scheduler import SchedulerGuardrailError, SchedulerService
+from .modules.utm_attribution import UtmAttributionService
 from .modules.supply_drop import SupplyDropService, WebhookSignatureError
 from .modules.telegram import TelegramNotifier
 from .modules.toggles import TOGGLEABLE_MODULES, ModuleDisabledError, ModuleToggleService
@@ -283,6 +289,9 @@ class RevenueEntryRequest(BaseModel):
     affiliate_slug: str = ""
     guide_slug: str = ""
     utm_source: str = ""
+    utm_campaign: str = ""
+    utm_medium: str = ""
+    utm_content: str = ""
     occurred_at: str = ""
 
 
@@ -347,6 +356,61 @@ class OfferLeadUpdateRequest(BaseModel):
     notes: str | None = None
 
 
+class AmbientLoopRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    source_path: str = ""
+    manifest: dict[str, Any] | None = None
+    target_duration_seconds: int = Field(3600, ge=1, le=86400)
+    cta_path: str = "/go/jobber"
+
+
+class MediaExecuteRequest(BaseModel):
+    dry_run: bool = True
+
+
+class ShortsComposeRequest(BaseModel):
+    source_kind: str = "guide"
+    source_id: str = Field(..., min_length=1, max_length=120)
+    affiliate_slug: str = Field(..., min_length=1, max_length=80)
+    utm_source: str = "youtube"
+    utm_medium: str = "shorts"
+    utm_campaign: str = ""
+    utm_content: str = ""
+
+
+class PostizScheduleRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+    platform: str = "youtube"
+    integration_id: str = ""
+    affiliate_slug: str = ""
+    utm_source: str = ""
+    utm_medium: str = "social"
+    utm_campaign: str = ""
+    utm_content: str = ""
+    media_job_id: int | None = None
+    dry_run: bool = True
+    scheduled_at: str = ""
+
+
+class UtmCampaignRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    utm_source: str = ""
+    utm_medium: str = ""
+    utm_campaign: str = ""
+    utm_content: str = ""
+    affiliate_slug: str = ""
+    media_job_id: int | None = None
+    postiz_post_id: int | None = None
+
+
+class QueueJobRequest(BaseModel):
+    job_type: str = Field(..., min_length=1, max_length=80)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    max_attempts: int = Field(3, ge=1, le=8)
+
+
 def _checkout_result_html(title: str, body: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -387,11 +451,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         crew.copy_hook = llm_client.make_copywriter_hook()
     dropship = DropshipService(db, llm_client)
     attribution = AttributionService(db)
+    cache = CacheService(
+        redis_url=cfg.redis_url,
+        max_items=cfg.cache_max_items,
+        default_ttl_seconds=cfg.cache_ttl_seconds,
+    )
+    queue = TaskQueueService(db, cfg)
+    utm_attribution = UtmAttributionService(db)
     catalogs = CatalogService(db)
     revenue = RevenueService(db)
     toggles = ModuleToggleService(db)
     telegram = TelegramNotifier(db, cfg)
     pulse = PulseService(db, cfg, gate, telegram=telegram, revenue=revenue)
+    link_health = LinkHealthService(db, cfg, affiliate, telegram=telegram)
+    media_factory = MediaFactoryService(
+        db,
+        cfg,
+        affiliate,
+        crew,
+        niche_builder,
+        catalogs,
+        llm_hook=llm_client.make_shorts_hook() if cfg.llm_api_key else None,
+    )
+    postiz = PostizService(db, cfg, gate, utm_attribution)
+    pulse.link_health = link_health
+    pulse.queue = queue
+    pulse.cache = cache
     demo_agency = DemoAgencyService(
         db, cfg, local_sweep, niche_builder, outreach, crew, toggles, pulse=pulse
     )
@@ -407,6 +492,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lead_ids=payload.get("lead_ids"),
             dry_run=True,
             max_leads=int(payload.get("max_leads") or 10),
+        ),
+    )
+    queue.register("link_health_scan", lambda _payload: link_health.scan(notify=True))
+    queue.register("morning_brief_refresh", lambda _payload: pulse.morning_brief(persist=True))
+    queue.register("utm_performance_refresh", lambda _payload: utm_attribution.performance())
+    queue.register(
+        "ambient_loop_plan",
+        lambda payload: media_factory.create_ambient_loop(
+            title=str(payload.get("title") or "Queued ambient loop"),
+            source_path=str(payload.get("source_path") or ""),
+            manifest=payload.get("manifest"),
+            target_duration_seconds=int(payload.get("target_duration_seconds") or 3600),
+            description=str(payload.get("description") or ""),
+            tags=payload.get("tags") or [],
+            cta_path=str(payload.get("cta_path") or "/go/jobber"),
+        ),
+    )
+    queue.register(
+        "shorts_compose",
+        lambda payload: media_factory.compose_shorts(
+            source_kind=str(payload.get("source_kind") or "guide"),
+            source_id=str(payload.get("source_id") or ""),
+            affiliate_slug=str(payload.get("affiliate_slug") or ""),
+            utm_source=str(payload.get("utm_source") or "youtube"),
+            utm_medium=str(payload.get("utm_medium") or "shorts"),
+            utm_campaign=str(payload.get("utm_campaign") or ""),
+            utm_content=str(payload.get("utm_content") or ""),
         ),
     )
     affiliate.seed_starter_programs()
@@ -435,8 +547,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         pulse.start_watchdog()
         scheduler.start_background()
+        queue.start_background()
         log.info("ARME v2 started", extra={"extra_fields": {"version": __version__, "wal": db.journal_mode()}})
         yield
+        await queue.stop_background()
         await scheduler.stop_background()
         await pulse.stop_watchdog()
         log.info("ARME v2 stopped")
@@ -468,6 +582,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.distribution = distribution
     app.state.trend_radar = trend_radar
     app.state.scheduler = scheduler
+    app.state.cache = cache
+    app.state.queue = queue
+    app.state.attribution = utm_attribution
+    app.state.funnel_attribution = attribution
+    app.state.link_health = link_health
+    app.state.media_factory = media_factory
+    app.state.postiz = postiz
 
     def _ensure_module(name: str) -> None:
         try:
@@ -495,6 +616,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 module = "affiliate"
             elif path.startswith("/api/crew"):
                 module = "crew"
+            elif path.startswith("/api/media/shorts"):
+                module = "shorts_composer"
+            elif path.startswith("/api/media"):
+                module = "media_factory"
         if module and module in TOGGLEABLE_MODULES and not toggles.is_enabled(module):
             return JSONResponse(status_code=409, content={"detail": f"Module '{module}' is disabled"})
         return await call_next(request)
@@ -704,6 +829,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
                 "crew": {**crew.status(), "enabled": toggles.is_enabled("crew")},
                 "dropship": dropship.status(),
+                "media_factory": {**media_factory.status(), "enabled": toggles.is_enabled("media_factory")},
+                "shorts_composer": {
+                    "module": "shorts_composer",
+                    "healthy": True,
+                    "enabled": toggles.is_enabled("shorts_composer"),
+                },
+                "postiz": postiz.status(),
+                "queue": queue.metrics(),
+                "cache": cache.stats(),
             },
             "toggles": toggles.list_toggles(),
         }
@@ -996,6 +1130,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         utm_source: str = "",
         utm_campaign: str = "",
+        utm_medium: str = "",
+        utm_content: str = "",
     ) -> RedirectResponse:
         try:
             dest = affiliate.resolve_and_log_click(
@@ -1004,6 +1140,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 user_agent=request.headers.get("user-agent", ""),
                 utm_source=utm_source,
                 utm_campaign=utm_campaign,
+                utm_medium=utm_medium,
+                utm_content=utm_content,
             )
         except KeyError:
             raise HTTPException(status_code=404, detail="Affiliate link not found")
@@ -1544,6 +1682,123 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 rows = conn.execute("SELECT * FROM utm_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return {"count": attribution.count(), "events": [dict(r) for r in rows]}
+    # --- Module 9: ambient loops + shorts composer ---
+
+    @app.post("/api/media/ambient-loops", dependencies=[Depends(require_auth)])
+    def create_ambient_loop(req: AmbientLoopRequest) -> dict[str, Any]:
+        try:
+            return media_factory.create_ambient_loop(**req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/media/jobs", dependencies=[Depends(require_auth)])
+    def list_media_jobs(kind: str | None = None) -> dict[str, Any]:
+        return {"jobs": media_factory.list_jobs(kind=kind)}
+
+    @app.get("/api/media/jobs/{job_id}", dependencies=[Depends(require_auth)])
+    def get_media_job(job_id: int) -> dict[str, Any]:
+        job = media_factory.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Media job not found")
+        return {"job": job}
+
+    @app.post("/api/media/jobs/{job_id}/execute", dependencies=[Depends(require_auth)])
+    def execute_media_job(job_id: int, req: MediaExecuteRequest) -> dict[str, Any]:
+        try:
+            return media_factory.execute_job(job_id, dry_run=req.dry_run)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/media/shorts/compose", dependencies=[Depends(require_auth)])
+    def compose_shorts(req: ShortsComposeRequest) -> dict[str, Any]:
+        try:
+            return media_factory.compose_shorts(**req.model_dump())
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/media/shorts", dependencies=[Depends(require_auth)])
+    def list_shorts() -> dict[str, Any]:
+        return {"shorts": media_factory.list_shorts()}
+
+    # --- Link conversion health ---
+
+    @app.post("/api/links/health/scan", dependencies=[Depends(require_auth)])
+    def scan_link_health() -> dict[str, Any]:
+        return link_health.scan(notify=True)
+
+    @app.get("/api/links/health", dependencies=[Depends(require_auth)])
+    def latest_link_health() -> dict[str, Any]:
+        return link_health.latest()
+
+    @app.get("/api/links/health/conversion", dependencies=[Depends(require_auth)])
+    def link_conversion_health() -> dict[str, Any]:
+        return link_health.conversion_health()
+
+    # --- Postiz + closed-loop UTM ---
+
+    @app.post("/api/postiz/schedule", dependencies=[Depends(require_auth)])
+    def postiz_schedule(req: PostizScheduleRequest) -> dict[str, Any]:
+        try:
+            return postiz.schedule_post(**req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/postiz/posts", dependencies=[Depends(require_auth)])
+    def postiz_posts() -> dict[str, Any]:
+        return {"posts": postiz.list_posts(), "status": postiz.status()}
+
+    @app.post("/api/utm/campaigns", dependencies=[Depends(require_auth)])
+    def create_utm_campaign(req: UtmCampaignRequest) -> dict[str, Any]:
+        try:
+            return {"campaign": utm_attribution.create_campaign(**req.model_dump())}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/utm/campaigns", dependencies=[Depends(require_auth)])
+    def list_utm_campaigns() -> dict[str, Any]:
+        return {"campaigns": utm_attribution.list_campaigns()}
+
+    @app.get("/api/utm/campaigns/performance", dependencies=[Depends(require_auth)])
+    def utm_campaign_performance() -> dict[str, Any]:
+        return utm_attribution.performance()
+
+    @app.get("/api/utm/campaigns/{campaign_id}/performance", dependencies=[Depends(require_auth)])
+    def utm_campaign_performance_detail(campaign_id: int) -> dict[str, Any]:
+        try:
+            return utm_attribution.performance(campaign_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    # --- Async queue + cache ---
+
+    @app.post("/api/queue/jobs", dependencies=[Depends(require_auth)])
+    def enqueue_job(req: QueueJobRequest) -> dict[str, Any]:
+        try:
+            return {"job": queue.enqueue(req.job_type, req.payload, max_attempts=req.max_attempts)}
+        except (QueueGuardrailError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/queue/jobs", dependencies=[Depends(require_auth)])
+    def list_queue_jobs() -> dict[str, Any]:
+        return {"jobs": queue.list_jobs(), "metrics": queue.metrics()}
+
+    @app.get("/api/queue/metrics", dependencies=[Depends(require_auth)])
+    def queue_metrics() -> dict[str, Any]:
+        return queue.metrics()
+
+    @app.post("/api/queue/tick", dependencies=[Depends(require_auth)])
+    def queue_tick() -> dict[str, Any]:
+        return queue.process_available()
+
+    @app.get("/api/cache/stats", dependencies=[Depends(require_auth)])
+    def cache_stats() -> dict[str, Any]:
+        return cache.stats()
 
     return app
 

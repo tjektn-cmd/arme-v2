@@ -424,6 +424,112 @@
     </section>
 
     <section class="card">
+      <h2>Ambient Loop Builder <span class="pill pending">Module 9</span></h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Plan sleep/rain/ambient loops with a near-zero-CPU FFmpeg stream-copy command. Dry-run/plan is the default. Local execute runs only when you request it and ffmpeg plus a local source file are present.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="loopTitle" type="text" placeholder="Title" value="Rain for sleep">
+        <input id="loopSource" type="text" placeholder="Local source clip/audio path">
+        <input id="loopDuration" type="number" min="1" value="3600" placeholder="Duration seconds">
+        <input id="loopCta" type="text" placeholder="/go/slug or /guides/slug" value="/go/jobber">
+        <button onclick="planAmbientLoop()">Plan loop (dry-run)</button>
+        <button class="secondary" onclick="executeAmbientLoop()">Execute locally</button>
+      </div>
+      <div id="loopResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Title</th><th>Status</th><th>Duration</th><th>CTA</th><th>Command</th></tr></thead>
+          <tbody id="loopJobsBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Shorts Composer</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Generate a short-form script, storyboard, captions, and CTA overlay from a published guide. Every draft is Red Team audited and tagged with a tracked /go/{slug} UTM URL. LLM is used only when configured and under the daily spend cap.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="shortsGuide" type="text" placeholder="Published guide slug">
+        <input id="shortsSlug" type="text" placeholder="Affiliate slug" value="jobber">
+        <input id="shortsCampaign" type="text" placeholder="utm_campaign" value="shorts">
+        <button onclick="composeShort()">Compose short</button>
+      </div>
+      <div id="shortsResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Title</th><th>Source</th><th>Red Team</th><th>UTM URL</th></tr></thead>
+          <tbody id="shortsBody"><tr><td colspan="5" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Link Conversion Health</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Audit /go/{slug} destinations for unconfigured, timeout, and HTTP errors, then compare clicks with verified revenue. Warnings also appear in Pulse, Morning Brief, and Telegram.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <button onclick="scanLinkHealth()">Scan link health</button>
+      </div>
+      <div id="healthResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Slug</th><th>Status</th><th>HTTP</th><th>Clicks</th><th>Revenue</th><th>Warning</th></tr></thead>
+          <tbody id="healthBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Postiz Distribution</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Schedule social posts through Postiz. Dry-run is the default and never hits the network. Live YouTube/social publishing waits for Governance approval.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="postizContent" type="text" placeholder="Post copy with affiliate disclosure">
+        <input id="postizSlug" type="text" placeholder="Affiliate slug" value="jobber">
+        <input id="postizCampaign" type="text" placeholder="utm_campaign" value="postiz">
+        <button onclick="schedulePostiz(true)">Dry-run schedule</button>
+        <button class="secondary" onclick="schedulePostiz(false)">Request live schedule</button>
+      </div>
+      <div id="postizResult" class="banner" style="margin-bottom:0.8rem; display:none;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Platform</th><th>Status</th><th>Dry-run</th><th>UTM URL</th></tr></thead>
+          <tbody id="postizBody"><tr><td colspan="5" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>UTM Campaign Performance</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">Closed-loop attribution from media jobs and Postiz posts to /go clicks and verified revenue.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <input id="utmCampName" type="text" placeholder="Campaign name">
+        <input id="utmCampSource" type="text" placeholder="utm_source" value="youtube">
+        <input id="utmCampMedium" type="text" placeholder="utm_medium" value="shorts">
+        <input id="utmCampSlug" type="text" placeholder="Affiliate slug" value="jobber">
+        <button onclick="createUtmCampaign()">Create campaign</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Campaign</th><th>Source</th><th>Slug</th><th>Clicks</th><th>Revenue</th><th>Warning</th></tr></thead>
+          <tbody id="utmBody"><tr><td colspan="6" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Task Queue &amp; Cache</h2>
+      <p class="muted" style="margin-bottom:0.7rem;">SQLite WAL queue with a concurrency limit. Pulse alerts when depth exceeds the scaling threshold. Cache stays in-memory unless REDIS_URL is set and reachable.</p>
+      <div class="controls" style="margin-bottom:0.8rem;">
+        <button onclick="tickQueue()">Process queue</button>
+        <button class="secondary" onclick="enqueueHealthScan()">Queue link health scan</button>
+      </div>
+      <p id="queueStats" class="muted" style="margin-bottom:0.7rem;">Queue metrics will appear here.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error</th></tr></thead>
+          <tbody id="queueBody"><tr><td colspan="5" class="muted">-</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Outreach Suppression List</h2>
       <div class="controls" style="margin-bottom:0.9rem;">
         <input id="suppressEmail" type="text" placeholder="email to suppress">
@@ -575,6 +681,7 @@
         await refreshPhase3();
         await refreshDropship();
         await refreshAttribution();
+        await refreshModule9();
         setBanner(statusMsg || ("Connected to ARME v2 (" + ov.version + "). Approvals and Morning Brief are ready."));
       } catch (e) {
         setBanner("Error: " + e.message);
@@ -1151,6 +1258,145 @@
         box.style.display = "block";
         box.textContent = msg;
       } catch (e) { setBanner("Scheduler tick failed: " + e.message); }
+    }
+    async function refreshModule9() {
+      var jobs = await api("/api/media/jobs?kind=ambient_loop");
+      document.getElementById("loopJobsBody").innerHTML = (jobs.jobs || []).length ? jobs.jobs.slice(0, 12).map(function(j) {
+        var cmd = Array.isArray(j.ffmpeg_command) ? j.ffmpeg_command.join(" ") : String(j.ffmpeg_command || "");
+        return "<tr><td>" + esc(j.id) + "</td><td>" + esc(j.title) + "</td><td>" + esc(j.status) + "</td><td>" +
+          esc(j.target_duration_seconds) + "</td><td>" + esc(j.cta_path) + "</td><td>" + esc(cmd) + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">No ambient loop jobs yet.</td></tr>';
+
+      var shorts = await api("/api/media/shorts");
+      document.getElementById("shortsBody").innerHTML = (shorts.shorts || []).length ? shorts.shorts.slice(0, 12).map(function(s) {
+        return "<tr><td>" + esc(s.id) + "</td><td>" + esc(s.title) + "</td><td>" + esc(s.source_kind) + ":" + esc(s.source_id) +
+          "</td><td>" + (s.red_team_passed ? "pass" : "fail") + "</td><td>" + esc(s.utm_url) + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class="muted">No shorts composed yet.</td></tr>';
+
+      var health = await api("/api/links/health");
+      var conversion = (health.conversion && health.conversion.links) || [];
+      var convBySlug = {};
+      conversion.forEach(function(r) { convBySlug[r.slug] = r; });
+      document.getElementById("healthBody").innerHTML = (health.results || []).length ? health.results.map(function(r) {
+        var c = convBySlug[r.slug] || {};
+        return "<tr><td>" + esc(r.slug) + "</td><td>" + esc(r.status) + "</td><td>" + esc(r.http_status || "") +
+          "</td><td>" + esc(c.clicks || 0) + "</td><td>$" + Number(c.revenue_usd || 0).toFixed(2) +
+          "</td><td>" + esc(c.warning || r.error || "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">No health scan yet. Run Scan link health.</td></tr>';
+
+      var posts = await api("/api/postiz/posts");
+      document.getElementById("postizBody").innerHTML = (posts.posts || []).length ? posts.posts.slice(0, 12).map(function(p) {
+        return "<tr><td>" + esc(p.id) + "</td><td>" + esc(p.platform) + "</td><td>" + esc(p.status) + "</td><td>" +
+          (p.dry_run ? "yes" : "no") + "</td><td>" + esc(p.utm_url) + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class="muted">No Postiz posts yet.</td></tr>';
+
+      var perf = await api("/api/utm/campaigns/performance");
+      document.getElementById("utmBody").innerHTML = (perf.campaigns || []).length ? perf.campaigns.map(function(c) {
+        return "<tr><td>" + esc(c.utm_campaign || c.name) + "</td><td>" + esc(c.utm_source) + "</td><td>" + esc(c.affiliate_slug) +
+          "</td><td>" + esc(c.clicks) + "</td><td>$" + Number(c.revenue_usd || 0).toFixed(2) + "</td><td>" + esc(c.warning || "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">No UTM campaigns yet.</td></tr>';
+
+      var q = await api("/api/queue/jobs");
+      var metrics = q.metrics || {};
+      var cache = await api("/api/cache/stats");
+      document.getElementById("queueStats").textContent =
+        "Depth " + (metrics.depth || 0) + " / threshold " + (metrics.alert_threshold || "-") +
+        " · concurrency " + (metrics.concurrency || 1) + " · cache " + (cache.backend || "memory") +
+        ((metrics.alerts && metrics.alerts.length) ? (" · " + metrics.alerts.join(" | ")) : "");
+      document.getElementById("queueBody").innerHTML = (q.jobs || []).length ? q.jobs.slice(0, 12).map(function(j) {
+        return "<tr><td>" + esc(j.id) + "</td><td>" + esc(j.job_type) + "</td><td>" + esc(j.status) + "</td><td>" +
+          esc(j.attempts) + "</td><td>" + esc(j.error || "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="5" class="muted">Queue is empty.</td></tr>';
+    }
+    async function planAmbientLoop() {
+      try {
+        var r = await api("/api/media/ambient-loops", { method: "POST", body: JSON.stringify({
+          title: document.getElementById("loopTitle").value.trim() || "Ambient loop",
+          source_path: document.getElementById("loopSource").value.trim(),
+          target_duration_seconds: parseInt(document.getElementById("loopDuration").value, 10) || 3600,
+          cta_path: document.getElementById("loopCta").value.trim() || "/go/jobber"
+        })});
+        window._lastLoopJobId = r.job.id;
+        var box = document.getElementById("loopResult");
+        box.style.display = "block";
+        box.textContent = "Planned job " + r.job.id + " (dry-run). Command: " + (r.job.ffmpeg_command || []).join(" ");
+        await refreshAll("Ambient loop planned in dry-run mode.");
+      } catch (e) { setBanner("Ambient loop plan failed: " + e.message); }
+    }
+    async function executeAmbientLoop() {
+      if (!window._lastLoopJobId) { setBanner("Plan an ambient loop first."); return; }
+      try {
+        var r = await api("/api/media/jobs/" + window._lastLoopJobId + "/execute", { method: "POST", body: JSON.stringify({ dry_run: false }) });
+        var box = document.getElementById("loopResult");
+        box.style.display = "block";
+        box.textContent = r.executed ? ("Executed job " + r.job.id) : ("Not executed: " + (r.reason || r.job.error || "dry-run"));
+        await refreshAll(box.textContent);
+      } catch (e) { setBanner("Ambient loop execute failed: " + e.message); }
+    }
+    async function composeShort() {
+      try {
+        var r = await api("/api/media/shorts/compose", { method: "POST", body: JSON.stringify({
+          source_kind: "guide",
+          source_id: document.getElementById("shortsGuide").value.trim(),
+          affiliate_slug: document.getElementById("shortsSlug").value.trim() || "jobber",
+          utm_campaign: document.getElementById("shortsCampaign").value.trim() || "shorts"
+        })});
+        var box = document.getElementById("shortsResult");
+        box.style.display = "block";
+        box.textContent = "Short " + r.short.id + " Red Team " + (r.red_team.passed ? "PASSED" : "FAILED") + " · " + r.utm_url;
+        await refreshAll(box.textContent);
+      } catch (e) { setBanner("Shorts compose failed: " + e.message); }
+    }
+    async function scanLinkHealth() {
+      try {
+        var r = await api("/api/links/health/scan", { method: "POST", body: JSON.stringify({}) });
+        var box = document.getElementById("healthResult");
+        box.style.display = "block";
+        box.textContent = "Scanned " + (r.results || []).length + " link(s); " + (r.broken_count || 0) + " issue(s).";
+        await refreshAll(box.textContent);
+      } catch (e) { setBanner("Link health scan failed: " + e.message); }
+    }
+    async function schedulePostiz(dryRun) {
+      try {
+        var r = await api("/api/postiz/schedule", { method: "POST", body: JSON.stringify({
+          content: document.getElementById("postizContent").value.trim() || "Compare field-service tools. Affiliate disclosure: we may earn a commission.",
+          affiliate_slug: document.getElementById("postizSlug").value.trim() || "jobber",
+          utm_campaign: document.getElementById("postizCampaign").value.trim() || "postiz",
+          utm_source: "youtube",
+          dry_run: dryRun
+        })});
+        var box = document.getElementById("postizResult");
+        box.style.display = "block";
+        box.textContent = r.status === "approval_required"
+          ? ("Live Postiz schedule queued for approval " + r.approval.id + ". Nothing posted yet.")
+          : "Postiz dry-run stored. Nothing was posted.";
+        await refreshAll(box.textContent);
+      } catch (e) { setBanner("Postiz schedule failed: " + e.message); }
+    }
+    async function createUtmCampaign() {
+      try {
+        var name = document.getElementById("utmCampName").value.trim() || "console-campaign";
+        await api("/api/utm/campaigns", { method: "POST", body: JSON.stringify({
+          name: name,
+          utm_campaign: name,
+          utm_source: document.getElementById("utmCampSource").value.trim(),
+          utm_medium: document.getElementById("utmCampMedium").value.trim(),
+          affiliate_slug: document.getElementById("utmCampSlug").value.trim()
+        })});
+        await refreshAll("UTM campaign saved.");
+      } catch (e) { setBanner("UTM campaign failed: " + e.message); }
+    }
+    async function tickQueue() {
+      try {
+        var r = await api("/api/queue/tick", { method: "POST", body: JSON.stringify({}) });
+        await refreshAll("Queue processed " + (r.processed || 0) + " job(s).");
+      } catch (e) { setBanner("Queue tick failed: " + e.message); }
+    }
+    async function enqueueHealthScan() {
+      try {
+        await api("/api/queue/jobs", { method: "POST", body: JSON.stringify({ job_type: "link_health_scan", payload: {} }) });
+        await refreshAll("Link health scan queued.");
+      } catch (e) { setBanner("Queue enqueue failed: " + e.message); }
     }
     if (getToken()) { refreshAll(); }
   </script>
