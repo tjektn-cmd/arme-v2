@@ -352,6 +352,8 @@ class AffiliateService:
         user_agent: str = "",
         utm_source: str = "",
         utm_campaign: str = "",
+        utm_medium: str = "",
+        utm_content: str = "",
     ) -> str:
         """Log a click and return the redirect destination. Raises KeyError / AffiliateLinkError."""
         if not is_valid_slug(slug):
@@ -369,8 +371,9 @@ class AffiliateService:
             conn.execute(
                 """
                 INSERT INTO affiliate_clicks
-                    (link_id, slug, referrer, user_agent, utm_source, utm_campaign, clicked_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (link_id, slug, referrer, user_agent, utm_source, utm_campaign,
+                     utm_medium, utm_content, clicked_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(row["id"]),
@@ -379,6 +382,8 @@ class AffiliateService:
                     (user_agent or "")[:500],
                     (utm_source or "")[:120],
                     (utm_campaign or "")[:120],
+                    (utm_medium or "")[:120],
+                    (utm_content or "")[:120],
                     utc_now(),
                 ),
             )

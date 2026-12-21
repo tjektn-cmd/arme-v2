@@ -13,6 +13,8 @@ TOGGLEABLE_MODULES = (
     "supply_drop",
     "affiliate",
     "crew",
+    "media_factory",
+    "shorts_composer",
 )
 
 

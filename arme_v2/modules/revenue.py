@@ -33,6 +33,9 @@ class RevenueService:
         affiliate_slug: str = "",
         guide_slug: str = "",
         utm_source: str = "",
+        utm_campaign: str = "",
+        utm_medium: str = "",
+        utm_content: str = "",
         occurred_at: str = "",
         currency: str = "usd",
         lead_id: int | None = None,
@@ -68,8 +71,9 @@ class RevenueService:
                 """
                 INSERT INTO revenue_entries
                     (kind, amount_usd, currency, description, affiliate_slug, guide_slug,
-                     utm_source, lead_id, order_id, occurred_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     utm_source, utm_campaign, utm_medium, utm_content,
+                     lead_id, order_id, occurred_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kind_key,
@@ -79,6 +83,9 @@ class RevenueService:
                     slug,
                     guide,
                     (utm_source or "").strip()[:120],
+                    (utm_campaign or "").strip()[:120],
+                    (utm_medium or "").strip()[:120],
+                    (utm_content or "").strip()[:120],
                     lead_val,
                     order_key,
                     occurred,

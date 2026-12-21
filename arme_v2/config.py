@@ -130,6 +130,19 @@ class Settings:
     telegram_chat_id: str = ""
     telegram_dry_run: bool = True
 
+    postiz_api_key: str = ""
+    postiz_base_url: str = "https://api.postiz.com"
+    postiz_dry_run: bool = True
+
+    redis_url: str = ""
+    cache_max_items: int = 256
+    cache_ttl_seconds: float = 60.0
+
+    queue_concurrency: int = 1
+    queue_depth_alert_threshold: int = 25
+    queue_poll_interval_seconds: int = 2
+    link_health_timeout_seconds: float = 5.0
+
     @property
     def storefronts_dir(self) -> Path:
         return self.data_dir / "storefronts"
@@ -155,6 +168,7 @@ class Settings:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.storefronts_dir.mkdir(parents=True, exist_ok=True)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "media").mkdir(parents=True, exist_ok=True)
 
     def public_summary(self) -> dict[str, Any]:
         """Safe configuration view with zero raw secret values."""
@@ -184,6 +198,12 @@ class Settings:
             "llm_model": self.resolved_llm_model,
             "telegram_configured": bool(self.telegram_bot_token and self.telegram_chat_id),
             "telegram_dry_run": self.telegram_dry_run,
+            "postiz_configured": bool(self.postiz_api_key),
+            "postiz_dry_run": self.postiz_dry_run,
+            "postiz_base_url_configured": bool(self.postiz_base_url),
+            "redis_configured": bool(self.redis_url),
+            "queue_concurrency": self.queue_concurrency,
+            "queue_depth_alert_threshold": self.queue_depth_alert_threshold,
         }
 
     def to_public_dict(self) -> dict[str, Any]:
@@ -260,6 +280,16 @@ def load_settings(env_file: str | None = None) -> Settings:
         telegram_bot_token=get("TELEGRAM_BOT_TOKEN", ""),
         telegram_chat_id=get("TELEGRAM_CHAT_ID", ""),
         telegram_dry_run=get("ARME_TELEGRAM_DRY_RUN", "true").lower() in ("1", "true", "yes"),
+        postiz_api_key=get("POSTIZ_API_KEY", ""),
+        postiz_base_url=get("POSTIZ_BASE_URL", "https://api.postiz.com").rstrip("/"),
+        postiz_dry_run=get("ARME_POSTIZ_DRY_RUN", "true").lower() in ("1", "true", "yes"),
+        redis_url=get("REDIS_URL", ""),
+        cache_max_items=max(8, int(get("ARME_CACHE_MAX_ITEMS", "256"))),
+        cache_ttl_seconds=float(get("ARME_CACHE_TTL_SECONDS", "60")),
+        queue_concurrency=max(1, int(get("ARME_QUEUE_CONCURRENCY", "1"))),
+        queue_depth_alert_threshold=max(1, int(get("ARME_QUEUE_DEPTH_ALERT_THRESHOLD", "25"))),
+        queue_poll_interval_seconds=max(1, int(get("ARME_QUEUE_POLL_INTERVAL_SECONDS", "2"))),
+        link_health_timeout_seconds=float(get("ARME_LINK_HEALTH_TIMEOUT_SECONDS", "5")),
     )
     settings.ensure_dirs()
     return settings
