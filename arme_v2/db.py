@@ -299,6 +299,69 @@ CREATE TABLE IF NOT EXISTS scheduled_job_runs (
     FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id)
 );
 
+CREATE TABLE IF NOT EXISTS offer_leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_slug TEXT NOT NULL DEFAULT 'highlevel',
+    name TEXT NOT NULL,
+    business_name TEXT NOT NULL,
+    trade TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    highlevel_signup_confirmed INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL
+);
+
+-- Zero-inventory Dropship Product & Margin Scout. CREATE TABLE IF NOT EXISTS keeps
+-- existing databases and data intact on upgrade.
+CREATE TABLE IF NOT EXISTS dropship_products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    niche TEXT NOT NULL DEFAULT '',
+    supplier_platform TEXT NOT NULL DEFAULT '',
+    supplier_url TEXT NOT NULL DEFAULT '',
+    unit_cost_usd REAL NOT NULL DEFAULT 0.0,
+    shipping_cost_usd REAL NOT NULL DEFAULT 0.0,
+    sale_price_usd REAL NOT NULL,
+    payment_fee_pct REAL NOT NULL DEFAULT 2.9,
+    payment_fee_fixed_usd REAL NOT NULL DEFAULT 0.30,
+    ad_cpa_usd REAL NOT NULL DEFAULT 12.0,
+    return_rate_pct REAL NOT NULL DEFAULT 5.0,
+    shipping_days INTEGER NOT NULL DEFAULT 7,
+    landed_cost_usd REAL NOT NULL DEFAULT 0.0,
+    payment_fee_usd REAL NOT NULL DEFAULT 0.0,
+    return_buffer_usd REAL NOT NULL DEFAULT 0.0,
+    net_profit_usd REAL NOT NULL DEFAULT 0.0,
+    net_margin_pct REAL NOT NULL DEFAULT 0.0,
+    breakeven_roas REAL,
+    verdict TEXT NOT NULL DEFAULT 'reject',
+    verdict_reasons_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'scouted',
+    product_copy_json TEXT,
+    ad_hooks_json TEXT,
+    copy_generation_mode TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_dropship_products_verdict ON dropship_products (verdict, status);
+
+-- Crew research swarm (parallel research workers). CREATE TABLE IF NOT EXISTS keeps
+-- existing databases and data intact on upgrade.
+CREATE TABLE IF NOT EXISTS crew_research_plans (
+    id TEXT PRIMARY KEY,
+    trade_niche TEXT NOT NULL DEFAULT '',
+    objective TEXT NOT NULL DEFAULT '',
+    briefs_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'planned',
+    guide_slug TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS media_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -321,6 +384,43 @@ CREATE TABLE IF NOT EXISTS media_jobs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS crew_research_artifacts (
+    id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    worker_role TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    generation_mode TEXT NOT NULL DEFAULT 'template',
+    claim_count INTEGER NOT NULL DEFAULT 0,
+    summary_line TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_crew_research_artifacts_plan ON crew_research_artifacts (plan_id);
+CREATE INDEX IF NOT EXISTS idx_crew_research_plans_created ON crew_research_plans (created_at);
+
+-- Closed-loop UTM attribution (funnel events for kill-or-scale scoring).
+-- CREATE TABLE IF NOT EXISTS keeps existing databases and data intact on upgrade.
+CREATE TABLE IF NOT EXISTS utm_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    target_path TEXT NOT NULL DEFAULT '',
+    slug TEXT NOT NULL DEFAULT '',
+    utm_source TEXT NOT NULL DEFAULT 'direct',
+    utm_medium TEXT NOT NULL DEFAULT '',
+    utm_campaign TEXT NOT NULL DEFAULT '',
+    utm_content TEXT NOT NULL DEFAULT '',
+    utm_term TEXT NOT NULL DEFAULT '',
+    revenue_usd REAL NOT NULL DEFAULT 0.0,
+    referrer TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_utm_events_campaign ON utm_events (utm_campaign, event_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_utm_events_source_content ON utm_events (utm_source, utm_content);
+CREATE INDEX IF NOT EXISTS idx_utm_events_created ON utm_events (created_at);
 
 CREATE TABLE IF NOT EXISTS shorts_scripts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -526,6 +626,30 @@ class Database:
             )
         if _table_exists(conn, "scheduled_job_runs"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_scheduled_job_runs_job_id ON scheduled_job_runs(job_id)")
+        if _table_exists(conn, "offer_leads"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_offer_leads_slug_created ON offer_leads(offer_slug, created_at)"
+            )
+        if _table_exists(conn, "dropship_products"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_dropship_products_verdict ON dropship_products (verdict, status)"
+            )
+        if _table_exists(conn, "crew_research_artifacts"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_crew_research_artifacts_plan ON crew_research_artifacts (plan_id)"
+            )
+        if _table_exists(conn, "crew_research_plans"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_crew_research_plans_created ON crew_research_plans (created_at)"
+            )
+        if _table_exists(conn, "utm_events"):
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_utm_events_campaign ON utm_events (utm_campaign, event_type, created_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_utm_events_source_content ON utm_events (utm_source, utm_content)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_utm_events_created ON utm_events (created_at)")
         if _table_exists(conn, "link_health_checks"):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_link_health_slug ON link_health_checks(slug)")
         if _table_exists(conn, "task_queue"):

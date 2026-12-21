@@ -70,6 +70,11 @@ def estimate_spend_usd(provider: str, input_tokens: int, output_tokens: int) -> 
     return max(MIN_SPEND_USD, round(cost, 6))
 
 
+def _default_transport() -> httpx.BaseTransport | None:
+    """None lets httpx use its real network transport (tests monkeypatch this)."""
+    return None
+
+
 def _join_url(base: str, suffix: str) -> str:
     cleaned = (base or "").rstrip("/")
     tail = suffix.lstrip("/")
@@ -209,8 +214,23 @@ class LLMClient:
             int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
         )
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str | None:
+    def complete(self, system_prompt: str, user_prompt: str, purpose: str = "strategist generation") -> str | None:
         """Call the configured provider. Returns None on cap, missing key, or error."""
+        text = self._request_text(system_prompt, user_prompt, purpose)
+        if text is None:
+            return None
+        cleaned = strip_markdown_fences(text)
+        return cleaned or None
+
+    def complete_text(self, system_prompt: str, user_prompt: str, purpose: str = "completion") -> str | None:
+        """Call the provider and return raw text (JSON or prose) without requiring HTML."""
+        text = self._request_text(system_prompt, user_prompt, purpose)
+        if text is None:
+            return None
+        cleaned = strip_markdown_fences(text)
+        return cleaned or None
+
+    def _request_text(self, system_prompt: str, user_prompt: str, purpose: str) -> str | None:
         if not self.configured:
             return None
         if self._spend_cap_reached():
@@ -222,13 +242,23 @@ class LLMClient:
 
         url = self._request_url()
         timeout = float(self.settings.llm_timeout_seconds or 45)
+        response = None
         try:
-            response = httpx.post(
-                url,
-                headers=self._headers(),
-                json=self._payload(system_prompt, user_prompt),
-                timeout=timeout,
-            )
+            transport = _default_transport()
+            if transport is not None:
+                with httpx.Client(timeout=timeout, transport=transport) as client:
+                    response = client.post(
+                        url,
+                        headers=self._headers(),
+                        json=self._payload(system_prompt, user_prompt),
+                    )
+            else:
+                response = httpx.post(
+                    url,
+                    headers=self._headers(),
+                    json=self._payload(system_prompt, user_prompt),
+                    timeout=timeout,
+                )
         except Exception as exc:
             log.warning(
                 "LLM request failed",
@@ -259,18 +289,17 @@ class LLMClient:
                 },
             )
             # A completed HTTP call still consumed provider capacity.
-            self._record_spend(0, 0)
+            self._record_spend(0, 0, purpose)
             return None
 
-        self._record_spend(input_tokens, output_tokens)
-        cleaned = strip_markdown_fences(text)
-        return cleaned or None
+        self._record_spend(input_tokens, output_tokens, purpose)
+        return text
 
-    def _record_spend(self, input_tokens: int, output_tokens: int) -> None:
+    def _record_spend(self, input_tokens: int, output_tokens: int, purpose: str = "strategist generation") -> None:
         amount = estimate_spend_usd(self.provider, input_tokens, output_tokens)
         self.governance.record_spend(
             "llm",
-            f"{self.provider}:{self.model} strategist generation",
+            f"{self.provider}:{self.model} {purpose}",
             amount,
         )
 

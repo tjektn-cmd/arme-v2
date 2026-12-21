@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import html
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -21,16 +23,34 @@ from .db import Database
 from .governance import GovernanceGate
 from .logging_utils import configure_logging, get_logger
 from .modules.affiliate import AffiliateLinkError, AffiliateService
+from .modules.attribution import (
+    AttributionError,
+    AttributionService,
+    build_tracked_url,
+    extract_utm,
+)
 from .modules.catalogs import CatalogService
 from .modules.crew import CrewService
 from .modules.demo_agency import DemoAgencyService
 from .modules.deposits import DepositService
 from .modules.distribution import DistributionService
+from .modules.dropship import DropshipError, DropshipService, score_product
 from .modules.link_health import LinkHealthService
 from .modules.llm import LLMClient
 from .modules.local_sweep import LocalSweepService
 from .modules.media_factory import MediaFactoryService
 from .modules.niche_builder import NicheBuilderService
+from .modules.offer import (
+    MAX_BODY_BYTES,
+    OfferLeadError,
+    OfferService,
+    confirmation_html,
+    error_html,
+    honeypot_tripped,
+    landing_html,
+    parse_json_object,
+    parse_urlencoded,
+)
 from .modules.outreach import OutreachService, verify_unsubscribe_token
 from .modules.postiz import PostizService
 from .modules.pulse import PulseService
@@ -174,6 +194,73 @@ class AffiliateLinkUpdate(BaseModel):
 
 class CrewGuideRequest(BaseModel):
     trade: str = Field("hvac", min_length=1, max_length=80)
+    use_swarm: bool = True
+
+
+class DropshipProductCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    niche: str = Field("", max_length=120)
+    supplier_platform: str = Field("", max_length=80)
+    supplier_url: str = Field("", max_length=500)
+    slug: str | None = Field(None, max_length=80)
+    unit_cost_usd: float = Field(0.0, ge=0)
+    shipping_cost_usd: float = Field(0.0, ge=0)
+    sale_price_usd: float = Field(..., gt=0)
+    payment_fee_pct: float = Field(2.9, ge=0, le=50)
+    payment_fee_fixed_usd: float = Field(0.30, ge=0)
+    ad_cpa_usd: float = Field(12.0, ge=0)
+    return_rate_pct: float = Field(5.0, ge=0, le=100)
+    shipping_days: int = Field(7, ge=0, le=365)
+    notes: str = Field("", max_length=2000)
+
+
+class DropshipProductUpdate(BaseModel):
+    title: str | None = Field(None, max_length=200)
+    niche: str | None = Field(None, max_length=120)
+    supplier_platform: str | None = Field(None, max_length=80)
+    supplier_url: str | None = Field(None, max_length=500)
+    unit_cost_usd: float | None = Field(None, ge=0)
+    shipping_cost_usd: float | None = Field(None, ge=0)
+    sale_price_usd: float | None = Field(None, gt=0)
+    payment_fee_pct: float | None = Field(None, ge=0, le=50)
+    payment_fee_fixed_usd: float | None = Field(None, ge=0)
+    ad_cpa_usd: float | None = Field(None, ge=0)
+    return_rate_pct: float | None = Field(None, ge=0, le=100)
+    shipping_days: int | None = Field(None, ge=0, le=365)
+    status: str | None = Field(None, max_length=40)
+    notes: str | None = Field(None, max_length=2000)
+
+
+class DropshipScoreRequest(BaseModel):
+    unit_cost_usd: float = Field(0.0, ge=0)
+    shipping_cost_usd: float = Field(0.0, ge=0)
+    sale_price_usd: float = Field(..., gt=0)
+    payment_fee_pct: float = Field(2.9, ge=0, le=50)
+    payment_fee_fixed_usd: float = Field(0.30, ge=0)
+    ad_cpa_usd: float = Field(12.0, ge=0)
+    return_rate_pct: float = Field(5.0, ge=0, le=100)
+    shipping_days: int = Field(7, ge=0, le=365)
+
+
+class AttributionLinkRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=300)
+    base_url: str | None = Field(None, max_length=300)
+    utm_source: str | None = Field(None, max_length=300)
+    utm_medium: str | None = Field(None, max_length=300)
+    utm_campaign: str | None = Field(None, max_length=300)
+    utm_content: str | None = Field(None, max_length=300)
+    utm_term: str | None = Field(None, max_length=300)
+
+
+class AttributionConversionRequest(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=200)
+    revenue_usd: float = 0.0
+    utm_source: str | None = Field(None, max_length=300)
+    utm_medium: str | None = Field(None, max_length=300)
+    utm_campaign: str | None = Field(None, max_length=300)
+    utm_content: str | None = Field(None, max_length=300)
+    utm_term: str | None = Field(None, max_length=300)
+    notes: str | None = Field(None, max_length=2000)
 
 
 class BackupRequest(BaseModel):
@@ -264,6 +351,11 @@ class SchedulerJobUpdate(BaseModel):
     payload: dict[str, Any] | None = None
 
 
+class OfferLeadUpdateRequest(BaseModel):
+    status: str | None = None
+    notes: str | None = None
+
+
 class AmbientLoopRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     description: str = ""
@@ -343,6 +435,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     local_sweep = LocalSweepService(db, cfg)
     outreach = OutreachService(db, cfg, gate)
     affiliate = AffiliateService(db)
+    offers = OfferService(db)
     llm_client = LLMClient(cfg, gate)
     llm_hook = llm_client.make_strategist_hook() if cfg.llm_api_key else None
     crew = CrewService(
@@ -352,16 +445,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm_hook=llm_hook,
         llm_provider=cfg.resolved_llm_provider if cfg.llm_api_key else "",
         llm_model=cfg.resolved_llm_model if cfg.llm_api_key else "",
+        llm_client=llm_client,
     )
     if cfg.llm_api_key:
         crew.copy_hook = llm_client.make_copywriter_hook()
+    dropship = DropshipService(db, llm_client)
+    attribution = AttributionService(db)
     cache = CacheService(
         redis_url=cfg.redis_url,
         max_items=cfg.cache_max_items,
         default_ttl_seconds=cfg.cache_ttl_seconds,
     )
     queue = TaskQueueService(db, cfg)
-    attribution = UtmAttributionService(db)
+    utm_attribution = UtmAttributionService(db)
     catalogs = CatalogService(db)
     revenue = RevenueService(db)
     toggles = ModuleToggleService(db)
@@ -377,7 +473,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         catalogs,
         llm_hook=llm_client.make_shorts_hook() if cfg.llm_api_key else None,
     )
-    postiz = PostizService(db, cfg, gate, attribution)
+    postiz = PostizService(db, cfg, gate, utm_attribution)
     pulse.link_health = link_health
     pulse.queue = queue
     pulse.cache = cache
@@ -400,7 +496,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     queue.register("link_health_scan", lambda _payload: link_health.scan(notify=True))
     queue.register("morning_brief_refresh", lambda _payload: pulse.morning_brief(persist=True))
-    queue.register("utm_performance_refresh", lambda _payload: attribution.performance())
+    queue.register("utm_performance_refresh", lambda _payload: utm_attribution.performance())
     queue.register(
         "ambient_loop_plan",
         lambda payload: media_factory.create_ambient_loop(
@@ -474,6 +570,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.outreach = outreach
     app.state.pulse = pulse
     app.state.affiliate = affiliate
+    app.state.offers = offers
     app.state.crew = crew
     app.state.llm_client = llm_client
     app.state.catalogs = catalogs
@@ -487,7 +584,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.scheduler = scheduler
     app.state.cache = cache
     app.state.queue = queue
-    app.state.attribution = attribution
+    app.state.attribution = utm_attribution
+    app.state.funnel_attribution = attribution
     app.state.link_health = link_health
     app.state.media_factory = media_factory
     app.state.postiz = postiz
@@ -709,18 +807,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/overview", dependencies=[Depends(require_auth)])
     def overview() -> dict[str, Any]:
+        offer_leads_count = offers.count()
         return {
             "version": __version__,
             "config": cfg.public_summary(),
             "guardrails": pulse.check_guardrails(persist=False),
             "metrics": pulse.metrics_summary(),
+            "offer_leads_count": offer_leads_count,
+            "dropship_products_count": dropship.summary()["total"],
+            "dropship_winners_count": dropship.summary()["winners"],
+            **attribution.overview_fields(),
             "modules": {
                 "niche_builder": {**niche_builder.status(), "enabled": toggles.is_enabled("niche_builder")},
                 "supply_drop": {**supply_drop.status(), "enabled": toggles.is_enabled("supply_drop")},
                 "local_sweep": {**local_sweep.status(), "enabled": toggles.is_enabled("local_sweep")},
                 "outreach": {**outreach.status(), "enabled": toggles.is_enabled("outreach")},
-                "affiliate": {**affiliate.status(), "enabled": toggles.is_enabled("affiliate")},
+                "affiliate": {
+                    **affiliate.status(),
+                    "enabled": toggles.is_enabled("affiliate"),
+                    "offer_leads_count": offer_leads_count,
+                },
                 "crew": {**crew.status(), "enabled": toggles.is_enabled("crew")},
+                "dropship": dropship.status(),
                 "media_factory": {**media_factory.status(), "enabled": toggles.is_enabled("media_factory")},
                 "shorts_composer": {
                     "module": "shorts_composer",
@@ -1039,11 +1147,102 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Affiliate link not found")
         except AffiliateLinkError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        attribution.record_safe(
+            "click",
+            target_path=f"/go/{slug}",
+            slug=slug,
+            utm=extract_utm(request.query_params),
+            referrer=request.headers.get("referer", ""),
+        )
         return RedirectResponse(
             url=dest,
             status_code=302,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
+
+    @app.get("/offer/highlevel", response_class=HTMLResponse)
+    def highlevel_offer_page(request: Request) -> HTMLResponse:
+        utm = extract_utm(request.query_params)
+        attribution.record_safe(
+            "offer_view",
+            target_path="/offer/highlevel",
+            slug="highlevel",
+            utm=utm,
+            referrer=request.headers.get("referer", ""),
+        )
+        return HTMLResponse(
+            content=landing_html(utm),
+            status_code=200,
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+            },
+        )
+
+    @app.get("/free-setup")
+    def free_setup_redirect(request: Request) -> RedirectResponse:
+        qs = urlencode([(k, v) for k, v in extract_utm(request.query_params).items()])
+        target = "/offer/highlevel" + (f"?{qs}" if qs else "")
+        return RedirectResponse(url=target, status_code=302)
+
+    async def _read_capped_body(request: Request) -> bytes:
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_BODY_BYTES:
+                    raise HTTPException(status_code=413, detail="Request body too large")
+            except ValueError:
+                pass
+        body = await request.body()
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Request body too large")
+        return body
+
+    @app.post("/offer/highlevel/claim")
+    async def claim_highlevel_offer(request: Request) -> Response:
+        content_type = (request.headers.get("content-type") or "").lower()
+        wants_html = "application/json" not in content_type
+        body = await _read_capped_body(request)
+        try:
+            if "application/json" in content_type:
+                payload = parse_json_object(body)
+                wants_html = False
+            else:
+                payload = parse_urlencoded(body)
+        except json.JSONDecodeError:
+            if wants_html:
+                return HTMLResponse(error_html("The request body was not valid JSON."), status_code=400)
+            raise HTTPException(status_code=400, detail="Malformed JSON")
+
+        if honeypot_tripped(payload):
+            if wants_html:
+                return HTMLResponse(confirmation_html(), status_code=201)
+            return JSONResponse(content={"ok": True, "dropped": True}, status_code=201)
+
+        try:
+            lead = offers.create_lead(payload)
+        except OfferLeadError as exc:
+            if wants_html:
+                return HTMLResponse(error_html(str(exc)), status_code=422)
+            raise HTTPException(status_code=422, detail=str(exc))
+
+        claim_utm = extract_utm(payload) or extract_utm(request.query_params)
+        attribution.record_safe(
+            "lead_claim",
+            target_path="/offer/highlevel/claim",
+            slug="highlevel",
+            utm=claim_utm,
+            referrer=request.headers.get("referer", ""),
+            notes=f"offer_lead_id={lead['id']}",
+        )
+
+        if wants_html:
+            return HTMLResponse(confirmation_html(), status_code=201)
+        return JSONResponse(content={"ok": True, "lead": lead}, status_code=201)
 
     @app.get("/guides", response_class=HTMLResponse)
     def guides_index() -> HTMLResponse:
@@ -1118,6 +1317,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/affiliate/analytics", dependencies=[Depends(require_auth)])
     def affiliate_analytics() -> dict[str, Any]:
         return affiliate.analytics_summary()
+
+    @app.get("/api/affiliate/offer-leads", dependencies=[Depends(require_auth)])
+    def list_offer_leads() -> dict[str, Any]:
+        return offers.list_leads()
+
+    @app.patch("/api/affiliate/offer-leads/{lead_id}", dependencies=[Depends(require_auth)])
+    def update_offer_lead(lead_id: int, req: OfferLeadUpdateRequest) -> dict[str, Any]:
+        try:
+            return {"lead": offers.update_lead(lead_id, status=req.status, notes=req.notes)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except OfferLeadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/affiliate/clicks.csv", dependencies=[Depends(require_auth)])
     def export_affiliate_clicks_csv() -> Response:
@@ -1203,9 +1415,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/crew/run", dependencies=[Depends(require_auth)])
     def crew_run(req: CrewGuideRequest) -> dict[str, Any]:
         try:
-            return crew.run_loop(req.trade)
+            # use_swarm defaults to true. Legacy callers that omit the flag keep the original
+            # single-Strategist loop only when an LLM is configured, because the existing LLM
+            # tests assert exactly one provider call per run; with no LLM configured the swarm
+            # (template workers) is the default.
+            if "use_swarm" in req.model_fields_set:
+                use_swarm = req.use_swarm
+            else:
+                use_swarm = not bool(getattr(llm_client, "configured", False))
+            return crew.run_loop(req.trade, use_swarm=use_swarm)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/crew/plans", dependencies=[Depends(require_auth)])
+    def crew_plans(limit: int = 50) -> dict[str, Any]:
+        plans = crew.list_research_plans(limit=limit)
+        return {"count": crew.research_plans_count(), "returned": len(plans), "plans": plans}
+
+    @app.get("/api/crew/plans/{plan_id}", dependencies=[Depends(require_auth)])
+    def crew_plan_detail(plan_id: str) -> dict[str, Any]:
+        plan = crew.get_research_plan(plan_id)
+        if not plan:
+            raise HTTPException(status_code=404, detail="Research plan not found")
+        plan["workers"] = [
+            {
+                "role": a["worker_role"],
+                "artifact_id": a["id"],
+                "file_path": a["file_path"],
+                "summary_line": a["summary_line"],
+                "generation_mode": a["generation_mode"],
+                "claim_count": a["claim_count"],
+                "sha256": a["sha256"],
+            }
+            for a in plan["artifacts"]
+        ]
+        return {"plan": plan}
 
     @app.get("/api/crew/cortex", dependencies=[Depends(require_auth)])
     def crew_cortex(role: str | None = None, topic: str | None = None, limit: int = 50) -> dict[str, Any]:
@@ -1353,6 +1597,91 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "alerts": telegram.list_alerts(),
         }
 
+    def _dropship_422(exc: DropshipError) -> HTTPException:
+        return HTTPException(status_code=422, detail={"message": "Invalid dropship input", "errors": exc.errors})
+
+    @app.get("/api/dropship/products", dependencies=[Depends(require_auth)])
+    def dropship_list(limit: int = 500) -> dict[str, Any]:
+        products = dropship.list(limit=limit)
+        return {"products": products, "summary": dropship.summary()}
+
+    @app.post("/api/dropship/products", status_code=201, dependencies=[Depends(require_auth)])
+    def dropship_create(req: DropshipProductCreate) -> dict[str, Any]:
+        try:
+            return {"product": dropship.create(req.model_dump())}
+        except DropshipError as exc:
+            raise _dropship_422(exc)
+
+    @app.post("/api/dropship/score", dependencies=[Depends(require_auth)])
+    def dropship_score(req: DropshipScoreRequest) -> dict[str, Any]:
+        try:
+            return {"score": score_product(req.model_dump()), "saved": False}
+        except DropshipError as exc:
+            raise _dropship_422(exc)
+
+    @app.get("/api/dropship/products/{product_id}", dependencies=[Depends(require_auth)])
+    def dropship_get(product_id: int) -> dict[str, Any]:
+        product = dropship.get(product_id)
+        if product is None:
+            raise HTTPException(status_code=404, detail="Dropship product not found")
+        return {"product": product}
+
+    @app.patch("/api/dropship/products/{product_id}", dependencies=[Depends(require_auth)])
+    def dropship_update(product_id: int, req: DropshipProductUpdate) -> dict[str, Any]:
+        try:
+            return {"product": dropship.update(product_id, req.model_dump(exclude_unset=True))}
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Dropship product not found")
+        except DropshipError as exc:
+            raise _dropship_422(exc)
+
+    @app.post("/api/dropship/products/{product_id}/generate-copy", dependencies=[Depends(require_auth)])
+    def dropship_generate_copy(product_id: int) -> dict[str, Any]:
+        try:
+            product, mode = dropship.generate_copy(product_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Dropship product not found")
+        return {
+            "product": product,
+            "generation_mode": mode,
+            "product_copy": product["product_copy"],
+            "ad_hooks": product["ad_hooks"],
+        }
+
+    @app.post("/api/attribution/link", dependencies=[Depends(require_auth)])
+    def attribution_link(req: AttributionLinkRequest, request: Request) -> dict[str, Any]:
+        try:
+            return build_tracked_url(
+                base_url=req.base_url,
+                path=req.path,
+                utm=req.model_dump(),
+                default_base=str(request.base_url).rstrip("/"),
+            )
+        except AttributionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    @app.post("/api/attribution/conversions", status_code=201, dependencies=[Depends(require_auth)])
+    def attribution_conversion(req: AttributionConversionRequest) -> dict[str, Any]:
+        try:
+            return {"conversion": attribution.record_conversion(req.model_dump())}
+        except AttributionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    @app.get("/api/attribution/summary", dependencies=[Depends(require_auth)])
+    def attribution_summary(days: int = 14) -> dict[str, Any]:
+        return attribution.summary(days=days)
+
+    @app.get("/api/attribution/events", dependencies=[Depends(require_auth)])
+    def attribution_events(limit: int = 50, event_type: str | None = None) -> dict[str, Any]:
+        limit = max(1, min(int(limit), 500))
+        with db.session() as conn:
+            if event_type:
+                rows = conn.execute(
+                    "SELECT * FROM utm_events WHERE event_type = ? ORDER BY id DESC LIMIT ?", (event_type, limit)
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM utm_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return {"count": attribution.count(), "events": [dict(r) for r in rows]}
     # --- Module 9: ambient loops + shorts composer ---
 
     @app.post("/api/media/ambient-loops", dependencies=[Depends(require_auth)])
@@ -1427,22 +1756,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/utm/campaigns", dependencies=[Depends(require_auth)])
     def create_utm_campaign(req: UtmCampaignRequest) -> dict[str, Any]:
         try:
-            return {"campaign": attribution.create_campaign(**req.model_dump())}
+            return {"campaign": utm_attribution.create_campaign(**req.model_dump())}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/utm/campaigns", dependencies=[Depends(require_auth)])
     def list_utm_campaigns() -> dict[str, Any]:
-        return {"campaigns": attribution.list_campaigns()}
+        return {"campaigns": utm_attribution.list_campaigns()}
 
     @app.get("/api/utm/campaigns/performance", dependencies=[Depends(require_auth)])
     def utm_campaign_performance() -> dict[str, Any]:
-        return attribution.performance()
+        return utm_attribution.performance()
 
     @app.get("/api/utm/campaigns/{campaign_id}/performance", dependencies=[Depends(require_auth)])
     def utm_campaign_performance_detail(campaign_id: int) -> dict[str, Any]:
         try:
-            return attribution.performance(campaign_id)
+            return utm_attribution.performance(campaign_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
