@@ -27,6 +27,14 @@ from .crew import BANNED_PHRASES, FABRICATED_PROOF_PHRASES, TRADE_PAIN_POINTS, T
 from .dropship import DropshipService
 from .media_factory import MediaFactoryService
 from .offer import OfferService
+from .pin_graphics import (
+    PIN_CTA,
+    domain_label,
+    generate_pin_graphic,
+    is_safe_pin_filename,
+    pins_dir,
+    resolve_pin_path,
+)
 from .postiz import PostizService
 from .pulse import PulseService
 
@@ -249,6 +257,9 @@ class AutopilotService:
                     "rationale": draft["rationale"],
                     "campaign_slug": draft["campaign_slug"],
                     "focus": chosen,
+                    "pin_filename": draft.get("pin_filename") or "",
+                    "pin_media_url": draft.get("pin_media_url") or "",
+                    "pin_body": draft.get("pin_body") or "",
                 },
                 estimated_cost_usd=0.0,
             )
@@ -328,9 +339,11 @@ class AutopilotService:
                 "last_run": last,
                 "last_run_summary": last_plain,
                 "pending_count": len(pending),
+                "postiz": self.postiz.status(),
             },
             "pending_approvals": pending,
             "scoreboard": scoreboard,
+            "postiz": self.postiz.status(),
         }
 
     def pending_approvals(self) -> list[dict[str, Any]]:
@@ -345,9 +358,11 @@ class AutopilotService:
                     "title": payload.get("title") or approval.get("summary") or "Autopilot post",
                     "preview": payload.get("preview") or payload.get("post_copy") or "",
                     "tracked_url": payload.get("tracked_url") or "",
-                    "platform": payload.get("platform") or "social",
+                    "platform": payload.get("platform") or self.settings.postiz_default_platform or "pinterest",
                     "created_at": approval.get("created_at"),
                     "rationale": payload.get("rationale") or "",
+                    "pin_filename": payload.get("pin_filename") or "",
+                    "pin_media_url": payload.get("pin_media_url") or "",
                 }
             )
         return items
@@ -636,17 +651,22 @@ class AutopilotService:
                     "Free setup details below. This is a draft for operator review."
                 )
 
-        tracked = self._tracked_url(cfg["public_base_url"], campaign)
+        platform = (self.settings.postiz_default_platform or "pinterest").strip().lower() or "pinterest"
+        tracked = self._tracked_url(cfg["public_base_url"], campaign, platform=platform)
         post_copy = f"{body_core.strip()}\n{tracked}"
         preview = body_core.strip()[:220]
+        pin_filename = self._write_pin_graphic(title=title, body=preview, tracked_url=tracked, campaign=campaign)
         return {
             "title": title,
             "post_copy": post_copy,
             "preview": preview,
-            "platform": "youtube",
+            "platform": platform,
             "tracked_url": tracked,
             "rationale": rationale,
             "campaign_slug": campaign,
+            "pin_filename": pin_filename,
+            "pin_media_url": f"/api/autopilot/media/{pin_filename}" if pin_filename else "",
+            "pin_body": preview,
         }
 
     def _fresh_campaign(self, base: str, feedback: dict[str, Any]) -> str:
@@ -665,16 +685,32 @@ class AutopilotService:
                 return candidate
         return f"{slug}-{uuid.uuid4().hex[:6]}"
 
-    def _tracked_url(self, base_url: str, campaign: str) -> str:
+    def _tracked_url(self, base_url: str, campaign: str, platform: str = "pinterest") -> str:
         root = (base_url or DEFAULT_PUBLIC_BASE_URL).rstrip("/")
+        source = "pinterest" if (platform or "pinterest").strip().lower() == "pinterest" else "social"
         query = urlencode(
             {
-                "utm_source": "social",
+                "utm_source": source,
                 "utm_medium": "organic",
                 "utm_campaign": campaign,
             }
         )
         return f"{root}/free-setup?{query}"
+
+    def _write_pin_graphic(self, title: str, body: str, tracked_url: str, campaign: str) -> str:
+        filename = f"pin-{_slugify(campaign, 'autopilot')}-{uuid.uuid4().hex[:8]}.png"
+        dest = pins_dir(self.settings.data_dir) / filename
+        generate_pin_graphic(
+            dest,
+            title=title,
+            body=body,
+            cta=PIN_CTA,
+            domain=domain_label(tracked_url),
+        )
+        return filename
+
+    def pin_media_file(self, filename: str):
+        return resolve_pin_path(self.settings.data_dir, filename)
 
     def _execute_dispatch(self, payload: dict[str, Any], approval_id: str) -> dict[str, Any]:
         content = (payload.get("post_copy") or "").strip()
@@ -683,18 +719,58 @@ class AutopilotService:
             content = (content + "\n" + tracked).strip()
         if not content:
             raise ValueError("post copy is required")
+        platform = str(payload.get("platform") or self.settings.postiz_default_platform or "pinterest")
         dry_run = bool(self.settings.postiz_dry_run) or not bool(self.settings.postiz_api_key)
+        pin_filename = str(payload.get("pin_filename") or "").strip()
+        if not pin_filename or not is_safe_pin_filename(pin_filename):
+            pin_filename = self._write_pin_graphic(
+                title=str(payload.get("title") or "Autopilot Pin"),
+                body=str(payload.get("pin_body") or payload.get("preview") or content),
+                tracked_url=tracked,
+                campaign=str(payload.get("campaign_slug") or "autopilot"),
+            )
+        pin_path = resolve_pin_path(self.settings.data_dir, pin_filename)
+        if not pin_path.is_file():
+            generate_pin_graphic(
+                pin_path,
+                title=str(payload.get("title") or "Autopilot Pin"),
+                body=str(payload.get("pin_body") or payload.get("preview") or content),
+                cta=PIN_CTA,
+                domain=domain_label(tracked),
+            )
+        uploaded = self.postiz.upload_media(pin_path)
+        media = [{"id": uploaded.get("id"), "path": uploaded.get("path")}]
+        title = str(payload.get("title") or "")[:100]
+        settings_extra = None
+        if platform.strip().lower() == "pinterest":
+            settings_extra = {
+                "__type": "pinterest",
+                "board": (self.settings.postiz_pinterest_board_id or "").strip(),
+                "title": title,
+                "link": tracked,
+                "dominant_color": "#0F172A",
+            }
+            content = content[:500]
         result = self.postiz.schedule_post(
             content=content,
-            platform=str(payload.get("platform") or "youtube"),
+            platform=platform,
+            integration_id=self.settings.postiz_default_integration_id,
             affiliate_slug="",
-            utm_source="social",
+            utm_source="pinterest" if platform.strip().lower() == "pinterest" else "social",
             utm_medium="organic",
             utm_campaign=str(payload.get("campaign_slug") or "autopilot"),
             dry_run=dry_run,
+            bypass_governance=True,
+            settings_extra=settings_extra,
+            media=media,
+            title=title,
+            link=tracked,
+            board=self.settings.postiz_pinterest_board_id,
         )
         result["approval_id"] = approval_id
         result["tracked_url"] = tracked
+        result["pin_filename"] = pin_filename
+        result["media"] = media
         return result
 
     def _posts_today(self) -> int:

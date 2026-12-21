@@ -74,6 +74,7 @@
     .switch input:checked + span:before { transform: translateX(28px); }
     .ap-preview { white-space: pre-wrap; margin: 0.45rem 0; }
     .ap-link { word-break: break-all; color: var(--accent); }
+    .ap-pin { display: block; width: 140px; max-width: 42vw; height: auto; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 0.55rem; border: 1px solid var(--border); margin: 0.55rem 0; background: #0f172a; }
     .empty-state { text-align: center; padding: 1.2rem 0.4rem; color: var(--muted); }
     [hidden] { display: none !important; }
     input[type="number"], select.ds { background: var(--bg); color: var(--text); border: 1px solid var(--border);
@@ -117,7 +118,7 @@
       <div id="autopilotBanner" class="banner">Connect with your API token to load Autopilot.</div>
 
       <section class="card" id="autopilotStatusCard">
-        <h2>Autopilot Status <span id="apModeBadge" class="pill pending plain">semi_autonomous</span></h2>
+        <h2>Autopilot Status <span id="apModeBadge" class="pill pending plain">semi_autonomous</span> <span id="apPostizBadge" class="pill pending plain">Postiz: Dry-run</span></h2>
         <div class="ap-toggle">
           <div>
             <div class="stat-label">Autopilot</div>
@@ -1485,6 +1486,11 @@
       var health = document.getElementById("apHealthBadge");
       health.textContent = st.health_line || st.health || "unknown";
       health.className = "pill " + ((st.health === "ok") ? "ok" : "err");
+      var postiz = data.postiz || st.postiz || {};
+      var postizBadge = document.getElementById("apPostizBadge");
+      var livePin = !postiz.dry_run && postiz.configured && (postiz.platform || "pinterest") === "pinterest";
+      postizBadge.textContent = postiz.mode_label || (livePin ? "Postiz: Live (Pinterest)" : "Postiz: Dry-run");
+      postizBadge.className = "pill " + (livePin ? "ok" : "pending") + " plain";
       banner.textContent = (cfg.enabled ? "Autopilot is on." : "Autopilot is off.") +
         " Mode: " + (cfg.mode || "semi_autonomous") + ". Focus: " + (cfg.focus || "highlevel") + ".";
 
@@ -1494,8 +1500,12 @@
         box.innerHTML = '<div class="empty-state">All caught up</div>';
       } else {
         box.innerHTML = pending.map(function(item) {
+          var pin = item.pin_media_url
+            ? '<img class="ap-pin" alt="Pin graphic preview" data-pin-src="' + esc(item.pin_media_url) + '">'
+            : "";
           return '<div class="approval-card"><div><strong>' + esc(item.title) + '</strong></div>' +
             '<div class="muted">' + esc(item.platform) + ' · ' + esc(item.created_at) + '</div>' +
+            pin +
             '<div class="ap-preview">' + esc(item.preview) + '</div>' +
             '<div class="ap-link">' + esc(item.tracked_url) + '</div>' +
             '<div class="row">' +
@@ -1503,6 +1513,7 @@
             '<button class="reject" data-id="' + esc(item.id) + '" onclick="decideAutopilot(this.getAttribute(\'data-id\'), \'deny\')">Skip</button>' +
             '</div></div>';
         }).join("");
+        loadPinThumbnails();
       }
 
       var sb = data.scoreboard || {};
@@ -1536,6 +1547,20 @@
         document.getElementById("autopilotBanner").textContent = summary;
       } catch (e) {
         document.getElementById("autopilotBanner").textContent = "Cycle failed: " + e.message;
+      }
+    }
+    async function loadPinThumbnails() {
+      var images = document.querySelectorAll("img.ap-pin[data-pin-src]");
+      for (var i = 0; i < images.length; i++) {
+        var img = images[i];
+        var src = img.getAttribute("data-pin-src") || "";
+        if (!src) continue;
+        try {
+          var res = await fetch(src, { headers: { "Authorization": "Bearer " + getToken() } });
+          if (!res.ok) continue;
+          var blob = await res.blob();
+          img.src = URL.createObjectURL(blob);
+        } catch (e) { /* preview is optional; approval still works */ }
       }
     }
     async function decideAutopilot(id, decision) {

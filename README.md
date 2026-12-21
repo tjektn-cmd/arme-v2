@@ -3,7 +3,7 @@
 A lean, single-process, human-governed rebuild of ARME engineered for **AWS** and launched from **AWS CloudShell**.
 
 ## Module 9 defaults
-Ambient loops stay in plan/dry-run until you explicitly execute them. Shorts stay draft-only after Red Team review. Postiz never publishes without Governance approval. The task queue and cache need no extra containers on a 1 GB `t3.micro`.
+Ambient loops stay in plan/dry-run until you explicitly execute them. Shorts stay draft-only after Red Team review. Advanced Postiz schedule still requires Governance approval. Autopilot publishes a Pinterest Pin only after you Approve the Autopilot card. The task queue and cache need no extra containers on a 1 GB `t3.micro`.
 
 ## Key Upgrades over OG ARME
 - **1 Modular FastAPI + SQLite (WAL) Service** instead of 60 crash-looping containers.
@@ -71,14 +71,15 @@ Verified program list: `docs/affiliate-programs-smb-trades.md`.
 Semi-autonomous cycle: attribution kill/scale feedback → Crew swarm or Dropship Scout → tracked short-form draft → one Governance approval. Nothing posts until you approve.
 - Console: `/console` opens on the **Autopilot** tab (status, approvals, scoreboard). **Advanced** keeps every existing module panel.
 - `GET /api/autopilot/summary`, `POST /api/autopilot/config`, `POST /api/autopilot/run`
-- `POST /api/autopilot/approvals/{id}/decide` with `{"decision":"approve"|"deny"}`. Approve dispatches through Postiz (dry-run default; live still gated).
+- `POST /api/autopilot/approvals/{id}/decide` with `{"decision":"approve"|"deny"}`. Approve uploads the Pin graphic and dispatches through Postiz (dry-run default). Live Pinterest posting uses `POSTIZ_DEFAULT_INTEGRATION_ID` and `POSTIZ_PINTEREST_BOARD_ID`.
+- `GET /api/autopilot/media/{filename}` serves the generated 1000x1500 Pin PNG for console preview.
 - Background loop runs one cycle every 24h only when `enabled=1`. Disabled during tests.
 
 ## Module 9, Postiz, link health, queue, and cache
 - Ambient Loop Builder: `POST /api/media/ambient-loops`, `GET /api/media/jobs`, `POST /api/media/jobs/{id}/execute` (dry-run default; local FFmpeg stream-copy only when explicitly requested).
 - Shorts Composer: `POST /api/media/shorts/compose`, `GET /api/media/shorts` (Red Team audited; tracked `/go/{slug}` UTM URL). Toggle `media_factory` / `shorts_composer` without restarting.
 - Link health: `POST /api/links/health/scan`, `GET /api/links/health`, `GET /api/links/health/conversion`. Broken links and conversion warnings surface in Pulse, Morning Brief, and Telegram.
-- Postiz: `POST /api/postiz/schedule`, `GET /api/postiz/posts`. Set `POSTIZ_API_KEY` and `POSTIZ_BASE_URL`. Dry-run is the default; live schedule/publish requires Governance approval.
+- Postiz: `POST /api/postiz/schedule`, `GET /api/postiz/posts`. Set `POSTIZ_API_KEY` and `POSTIZ_BASE_URL`. Dry-run is the default. Advanced live schedule/publish still requires Governance approval. Autopilot Approve is the publish gate for Pinterest Pins.
 - Closed-loop UTM: `POST|GET /api/utm/campaigns`, `GET /api/utm/campaigns/performance`.
 - Queue: `POST|GET /api/queue/jobs`, `GET /api/queue/metrics`, `POST /api/queue/tick`. Pulse alerts when depth exceeds `ARME_QUEUE_DEPTH_ALERT_THRESHOLD`.
 - Cache: in-memory TTL/LRU by default. Set `REDIS_URL` to use Redis; unreachable Redis falls back to memory. `GET /api/cache/stats`.

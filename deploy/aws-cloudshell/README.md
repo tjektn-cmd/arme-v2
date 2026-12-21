@@ -43,6 +43,9 @@ aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_API_TOKEN --type S
 # Optional Module 9 / scale-out settings (safe defaults need no extra services on t3.micro):
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_API_KEY --type SecureString --value "..." --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_BASE_URL --type String --value "https://api.postiz.com" --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_DEFAULT_INTEGRATION_ID --type String --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_PINTEREST_BOARD_ID --type String --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_DEFAULT_PLATFORM --type String --value "pinterest" --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/REDIS_URL --type SecureString --value "redis://..." --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_QUEUE_DEPTH_ALERT_THRESHOLD --type String --value "25" --overwrite
 ```
