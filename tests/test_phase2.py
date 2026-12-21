@@ -212,7 +212,16 @@ def test_revenue_logging_csv_and_earnings_ranking(client, auth_headers):
 def test_module_toggles_block_action_endpoints(client, auth_headers):
     listed = client.get("/api/modules", headers=auth_headers).json()["modules"]
     names = {m["module"] for m in listed}
-    assert names == {"outreach", "local_sweep", "niche_builder", "supply_drop", "affiliate", "crew"}
+    assert names == {
+        "outreach",
+        "local_sweep",
+        "niche_builder",
+        "supply_drop",
+        "affiliate",
+        "crew",
+        "media_factory",
+        "shorts_composer",
+    }
     paused = client.patch("/api/modules/outreach", json={"enabled": False}, headers=auth_headers)
     assert paused.status_code == 200
     blocked = client.post(

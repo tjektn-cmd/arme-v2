@@ -40,6 +40,11 @@ aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_API_TOKEN --type S
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/NOWPAYMENTS_API_KEY --type SecureString --value "..." --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/NOWPAYMENTS_IPN_SECRET --type SecureString --value "..." --overwrite
 # aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_PUBLIC_BASE_URL --type String --value "https://your-host.example" --overwrite
+# Optional Module 9 / scale-out settings (safe defaults need no extra services on t3.micro):
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_API_KEY --type SecureString --value "..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/POSTIZ_BASE_URL --type String --value "https://api.postiz.com" --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/REDIS_URL --type SecureString --value "redis://..." --overwrite
+# aws ssm put-parameter --region us-west-2 --name /arme-v2/ARME_QUEUE_DEPTH_ALERT_THRESHOLD --type String --value "25" --overwrite
 ```
 
 ## 4. Manage the EC2 Host from CloudShell (No SSH Keys Needed)

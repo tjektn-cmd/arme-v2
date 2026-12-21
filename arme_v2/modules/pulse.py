@@ -30,6 +30,9 @@ class PulseService:
         self.gate = gate
         self.telegram = telegram
         self.revenue = revenue
+        self.link_health = None
+        self.queue = None
+        self.cache = None
         self._task: asyncio.Task[None] | None = None
 
     def check_guardrails(self, persist: bool = True) -> dict[str, Any]:
@@ -44,6 +47,13 @@ class PulseService:
             alerts.append(f"Disk usage {disk_percent}% reached threshold {self.settings.disk_max_percent}%")
         if daily_spend >= spend_cap:
             alerts.append(f"Daily spend USD {daily_spend:.2f} reached cap USD {spend_cap:.2f}")
+        if self.queue is not None:
+            queue_metrics = self.queue.metrics()
+            alerts.extend(queue_metrics.get("alerts") or [])
+        if self.link_health is not None:
+            latest = self.link_health.latest()
+            if latest.get("broken_count"):
+                alerts.append(f"{latest['broken_count']} affiliate link health issue(s)")
 
         status = "degraded" if alerts else "ok"
         snapshot = {
@@ -168,7 +178,28 @@ class PulseService:
             "affiliate_links_configured": int(affiliate_links_configured),
             "affiliate_guides_published": int(affiliate_guides_published),
             **ranking,
+            **self._module9_metrics(),
         }
+
+    def _module9_metrics(self) -> dict[str, Any]:
+        extra: dict[str, Any] = {
+            "broken_affiliate_links": 0,
+            "link_health_warnings": [],
+            "queue_depth": 0,
+            "queue_alerts": [],
+            "cache_backend": "memory",
+        }
+        if self.link_health is not None:
+            latest = self.link_health.latest()
+            extra["broken_affiliate_links"] = int(latest.get("broken_count") or 0)
+            extra["link_health_warnings"] = self.link_health.pulse_warnings()
+        if self.queue is not None:
+            q = self.queue.metrics()
+            extra["queue_depth"] = int(q.get("depth") or 0)
+            extra["queue_alerts"] = list(q.get("alerts") or [])
+        if self.cache is not None:
+            extra["cache_backend"] = self.cache.stats().get("backend") or "memory"
+        return extra
 
     def morning_brief(self, persist: bool = True) -> dict[str, Any]:
         metrics = self.metrics_summary()
@@ -222,6 +253,9 @@ class PulseService:
             "watchdog_alerts": unique_alerts,
             "guardrails": guardrails,
             "metrics": metrics,
+            "link_health_warnings": metrics.get("link_health_warnings") or [],
+            "queue_alerts": metrics.get("queue_alerts") or [],
+            "queue_depth": metrics.get("queue_depth") or 0,
         }
         if persist:
             with self.db.session() as conn:
